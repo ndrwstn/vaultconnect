@@ -35,7 +35,7 @@ async function refresh(passive = false) {
   const s = await send('getSettings');
   renderAccount(st, s.managed ?? {});
   $('managed-warning').hidden = !s.managedServerMismatch;
-  $('managed-error').hidden = s.managedStatus !== 'error';
+  $('managed-error').hidden = s.managedStatus !== 'error' && s.managedStatus !== 'initialising';
   // Cards that need a login (or an unlocked vault) stay in place, greyed out, with a note why.
   setInactive($('keys-section'), st.configured ? null : t('needLogin'));
   await renderKeys(st.configured && st.unlocked, st.configured);

@@ -13,7 +13,7 @@ import {
 } from './store.js';
 import { IS_FIREFOX } from '../core/env.js';
 import { serverAllowed } from '../core/managed.js';
-import { getManagedSettings, managedLoaded, managedStatus } from './managed.js';
+import { getManagedSettings, managedLoaded, managedStatus, refreshManaged } from './managed.js';
 import { clearAllPending } from './onpage.js';
 import { clearGrants } from './reprompt.js';
 import { live, startLive, updateIcon, setServerLogoutHandler } from './status.js';
@@ -62,9 +62,14 @@ const PENDING_TFA_MS = 5 * 60_000;
 
 /** A managed server policy must also hold for a login that was prepared earlier. */
 async function assertManagedServer(server) {
-  const managed = await getManagedSettings();
-  if (managedStatus() === 'error' && !managedLoaded()) {
-    // No policy has ever been read and the browser cannot currently supply one: fail closed for a
+  let managed = await getManagedSettings();
+  if (!managedLoaded() && managedStatus() === 'initialising') {
+    // One immediate retry instead of refusing a login during a short Firefox start-up race;
+    // still fail closed if the browser cannot produce a definitive answer.
+    managed = await refreshManaged();
+  }
+  if (!managedLoaded()) {
+    // No policy has ever been confirmed (initialising, or every read failed): fail closed for a
     // new authentication instead of guessing that there is no managed server.
     throw new Error('Managed settings are unavailable. Please try again.');
   }
@@ -170,6 +175,8 @@ export function pendingSecondFactor() {
 }
 
 async function completeLogin(ctx, tok, password) {
+  // Final check after the network round-trip, before any account/token is persisted.
+  await assertManagedServer(ctx.api.base);
   const { api, email, pre, prev, kdfSeen, kdfKey, masterKey, rememberToken, rememberKey } = ctx;
   const fromToken = masterPasswordUnlockData(tok, email);
   const unlockData = fromToken ?? { salt: pre.salt ?? email, kdf: pre.kdf, wrappedUserKey: tok.key };

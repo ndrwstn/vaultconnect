@@ -17,6 +17,7 @@ async function load(get, stored = {}) {
       session: {
         get: async (key) => (key in session ? { [key]: session[key] } : {}),
         set: async (values) => { Object.assign(session, values); },
+        remove: async (key) => { delete session[key]; },
       },
       onChanged: { addListener: (fn) => changeListeners.add(fn) },
     },
@@ -151,6 +152,7 @@ test('an undefined response keeps a previously loaded policy', async () => {
 
   value = undefined;
   await mod.refreshManaged();
+  assert.equal(mod.managedStatus(), 'initialising');
   assert.deepEqual(await mod.getManagedSettings(), { lockMinutes: 30 });
   assert.deepEqual(mod.session.managedPolicy, { lockMinutes: 30 });
 
@@ -161,7 +163,44 @@ test('an undefined response keeps a previously loaded policy', async () => {
   value = {};
   await mod.refreshManaged();
   assert.deepEqual(await mod.getManagedSettings(), {});
-  assert.deepEqual(mod.session.managedPolicy, {});
+  assert.equal(mod.session.managedPolicy, undefined);
+});
+
+test('an undefined response after a valid policy retries automatically', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let value = { lockMinutes: 30 };
+  const mod = await load(async () => value);
+  await mod.getManagedSettings();
+  value = undefined;
+  await mod.refreshManaged();
+  assert.deepEqual(await mod.getManagedSettings(), { lockMinutes: 30 });
+
+  value = { lockMinutes: 40 };
+  t.mock.timers.tick(5000);
+  assert.deepEqual(await mod.getManagedSettings(), { lockMinutes: 40 });
+});
+
+test('an empty hydrated policy does not count as loaded', async () => {
+  const mod = await load(
+    async () => { throw new Error('unavailable'); },
+    { managedPolicy: {} },
+  );
+  assert.deepEqual(await mod.getManagedSettings(), {});
+  assert.equal(mod.managedStatus(), 'error');
+  assert.equal(mod.managedLoaded(), false);
+});
+
+test('a definitive empty policy clears the session cache', async () => {
+  let value = { lockMinutes: 30 };
+  const mod = await load(async () => value);
+  await mod.getManagedSettings();
+  assert.deepEqual(mod.session.managedPolicy, { lockMinutes: 30 });
+
+  value = {};
+  await mod.refreshManaged();
+  assert.equal(mod.session.managedPolicy, undefined);
+  assert.equal(mod.managedStatus(), 'ok');
+  assert.equal(mod.managedLoaded(), true);
 });
 
 test('a manifest-less Firefox is no policy, not an error', async () => {

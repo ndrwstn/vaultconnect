@@ -36,7 +36,14 @@ const sessionArea = () => globalThis.chrome?.storage?.session;
 function persist() {
   try {
     const area = sessionArea();
-    if (!area?.set) return;
+    if (!area) return;
+    if (!Object.keys(settings).length) {
+      // An empty policy is not useful across a worker restart and must not count as "loaded"
+      // when a real policy may have been added while the worker was gone.
+      if (area.remove) Promise.resolve(area.remove(SESSION_KEY)).catch(() => {});
+      return;
+    }
+    if (!area.set) return;
     Promise.resolve(area.set({ [SESSION_KEY]: settings })).catch(() => {});
   } catch {
     /* best effort */
@@ -52,10 +59,16 @@ function hydrateSession() {
       if (!area?.get) return;
       const stored = (await area.get(SESSION_KEY))?.[SESSION_KEY];
       if (stored && typeof stored === "object") {
-        settings = normalizeManaged(stored);
-        lastSuccessfulJson = JSON.stringify(settings);
-        everLoaded = true;
-        status = "ok";
+        if (Object.keys(stored).length) {
+          settings = normalizeManaged(stored);
+          lastSuccessfulJson = JSON.stringify(settings);
+          everLoaded = true;
+          status = "ok";
+        } else if (area.remove) {
+          // Empty policies are deliberately not cached: they must not count as a loaded policy
+          // after a worker restart when an administrator may have added one in between.
+          Promise.resolve(area.remove(SESSION_KEY)).catch(() => {});
+        }
       }
     } catch {
       /* no session cache */
@@ -65,7 +78,7 @@ function hydrateSession() {
 }
 
 const isMissingPolicy = (error) =>
-  /managed storage manifest not found/i.test(String(error?.message ?? error ?? ""));
+  /managed storage.*not found|manifest not found/i.test(String(error?.message ?? error ?? ""));
 
 const withTimeout = (promise) =>
   new Promise((resolve, reject) => {
@@ -86,11 +99,13 @@ const withTimeout = (promise) =>
   });
 
 function scheduleEmptyRetry() {
-  if (retryTimer || emptyFinal || status !== "ok" || Object.keys(settings).length) return;
+  if (retryTimer || emptyFinal) return;
+  if (status === "ok" && Object.keys(settings).length) return;
+  if (status !== "ok" && status !== "initialising") return;
   if (emptyRetries >= EMPTY_RETRIES || typeof setTimeout !== "function") return;
   retryTimer = setTimeout(() => {
     retryTimer = null;
-    if (status === "ok" && !Object.keys(settings).length) refresh();
+    if (status === "ok" ? !Object.keys(settings).length : status === "initialising") refresh();
   }, RETRY_MS);
   retryTimer.unref?.(); // Node tests must not stay alive for this timer
 }
@@ -112,7 +127,7 @@ async function read() {
     if (raw == null) {
       // The browser is still initialising (or returned no answer). Keep whatever policy is
       // already in effect and do not overwrite the session cache with an empty policy.
-      status = "ok";
+      status = "initialising";
       emptyFinal = false;
       emptyRetries++;
       scheduleEmptyRetry();
@@ -195,11 +210,12 @@ export function getManagedSettings() {
   if (inFlight) return inFlight.then(() => settings);
   if (status === "unsupported") return Promise.resolve(settings);
   if (status === "ok") {
-    if (Object.keys(settings).length || emptyFinal || Date.now() - lastAttempt < RETRY_MS)
+    if (Object.keys(settings).length || emptyFinal)
       return Promise.resolve(settings);
+    if (Date.now() - lastAttempt < RETRY_MS) return Promise.resolve(settings);
     return refresh().then(() => settings);
   }
-  if (status === "error" && Date.now() - lastAttempt < RETRY_MS)
+  if ((status === "initialising" || status === "error") && Date.now() - lastAttempt < RETRY_MS)
     return Promise.resolve(settings);
   return refresh().then(() => settings);
 }
