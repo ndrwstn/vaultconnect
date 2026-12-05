@@ -6,7 +6,7 @@
 //   store.js state and storage rules
 
 import { openWindow } from '../ui/windows.js';
-import { state, session, getAccount, getSettings, patchSettings, touch, doSync, ensureRestored, structure, onVaultChanged, getKeyUnlock } from './store.js';
+import { state, session, getAccount, getSettings, getStoredSettings, patchSettings, touch, doSync, ensureRestored, structure, onVaultChanged, getKeyUnlock } from './store.js';
 import { getManagedSettings, managedStatus, onManagedChanged } from './managed.js';
 import { list, item, save, remove, addDefaults, secret, fill, matchesForActiveTab, activeTab } from './items.js';
 import { useGrant, issueGrant, needsReprompt, RepromptAction } from './reprompt.js';
@@ -21,7 +21,7 @@ import { clearClipboardHere, scheduleClipboardClear } from './clipboard.js';
 import { promptUnlockOnStartup } from './startup.js';
 import { moveToFolder, toCollection, toPersonal, removeFromCollection, folderCreate, folderRename, folderDelete } from './organize.js';
 import { API_LEVEL } from '../core/version.js';
-import { sameServer } from '../core/managed.js';
+import { normalizeBlockedHosts, sameServer } from '../core/managed.js';
 import { isClipboardSeconds, isLockMinutes } from '../core/settings.js';
 import { normalizeGenerator } from '../core/generator.js';
 import { dlog, initDebug, setDebugEnabled, getDebugLog, clearDebugLog } from './debug.js';
@@ -106,10 +106,11 @@ async function setSettings({ settings: s = {} }) {
 
 async function getSettingsFull() {
   const s = await getSettings();
-  const [granted, managed, account] = await Promise.all([
+  const [granted, managed, account, stored] = await Promise.all([
     chrome.permissions.contains({ origins: ALL_SITES }),
     getManagedSettings(),
     getAccount(),
+    getStoredSettings(),
   ]);
   return {
     ...s,
@@ -117,6 +118,7 @@ async function getSettingsFull() {
     managed,
     managedStatus: managedStatus(),
     managedServerMismatch: !!(managed.server && account && !sameServer(account.server, managed.server)),
+    personalBlockedHosts: normalizeBlockedHosts(stored.blockedHosts),
   };
 }
 

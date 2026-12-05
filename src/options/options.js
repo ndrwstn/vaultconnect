@@ -6,7 +6,7 @@ import { send, sameVersion } from '../ui/msg.js';
 import { watchConnection } from '../ui/connection.js';
 import { renderOrganize } from './organize.js';
 import { generatePassword, normalizeGenerator, entropyBits, DEFAULT_GENERATOR } from '../core/generator.js';
-import { personalBlockedHosts } from '../core/managed.js';
+import { removeBlockedHost } from '../core/managed.js';
 
 const $ = (id) => document.getElementById(id);
 applyI18n();
@@ -148,7 +148,7 @@ function renderBlocked(hosts, managedHosts = []) {
     b.textContent = '×';
     b.onclick = async () => {
       const s = await send('getSettings');
-      const next = personalBlockedHosts(s.blockedHosts, s.managed).filter((x) => x !== h);
+      const next = removeBlockedHost(s.personalBlockedHosts ?? [], h);
       const r = await send('setSettings', { settings: { blockedHosts: next } });
       renderBlocked(r.blockedHosts, s.managed?.blockedHosts ?? []);
     };

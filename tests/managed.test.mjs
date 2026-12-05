@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mergeSettings, normalizeManaged, normalizeServer, personalBlockedHosts, sameServer,
+  mergeSettings, normalizeManaged, normalizeServer, removeBlockedHost, sameServer,
   serverAllowed, withoutManaged,
 } from '../src/core/managed.js';
 
@@ -130,16 +130,12 @@ test("withoutManaged strips only the keys the policy manages", () => {
   );
 });
 
-test('personalBlockedHosts keeps personal entries that the policy also blocks', () => {
-  // VC-04: the user's own example.com must survive the policy lifecycle.
-  assert.deepEqual(
-    personalBlockedHosts(
-      ['example.com', 'another.com', 'managed.example'],
-      { blockedHosts: ['example.com', 'managed.example'] },
-    ),
-    ['another.com'],
-  );
-  assert.deepEqual(personalBlockedHosts(['EXAMPLE.com', 'b.example'], {}), ['b.example', 'example.com']);
+test("removing a personal host keeps the other personal entries", () => {
+  // VC-04: the stored personal list is authoritative; a policy host with the same name does not
+  // make the personal entry disappear when a different host is removed.
+  const stored = ['example.com', 'another.com']; // example.com is also policy-blocked
+  assert.deepEqual(removeBlockedHost(stored, 'another.com'), ['example.com']);
+  assert.deepEqual(removeBlockedHost(['EXAMPLE.com', 'b.example'], 'b.example'), ['example.com']);
 });
 
 test('server comparison ignores a trailing slash and rejects other URLs', () => {

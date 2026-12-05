@@ -122,12 +122,10 @@ export function withoutManaged(patch, managed = {}) {
   return out;
 }
 
-/** The user's own blocked hosts: the effective list minus the policy's entries. */
-export function personalBlockedHosts(hosts, managed) {
-  const managedHosts = new Set(
-    (managed?.blockedHosts ?? []).map(normalizeHost),
-  );
-  return normalizeBlockedHosts(hosts).filter((host) => !managedHosts.has(host));
+/** Removes one entry from the stored personal list (the policy is not consulted). */
+export function removeBlockedHost(personal, host) {
+  const target = normalizeHost(host);
+  return normalizeBlockedHosts(personal).filter((entry) => entry !== target);
 }
 
 export const isManaged = (managed, key) =>
