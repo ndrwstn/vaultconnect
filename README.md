@@ -389,7 +389,7 @@ flowchart LR
 
 ```
 vaultconnect/
-├── README.md  AGENTS.md  LICENSE
+├── README.md  _AGENTS.md  LICENSE
 ├── flake.nix            Nix package: XPI for LibreWolf and Chrome zip; Node 24, no npm
 ├── managed-schema.json  managed-storage policy schema (Chrome validates it; Firefox ignores it)
 ├── manifest.json        one manifest for Chrome and Firefox (each ignores the other's keys)
