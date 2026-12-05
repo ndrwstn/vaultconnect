@@ -136,8 +136,9 @@ With `programs.librewolf.package = null` only the manifest is read: the policy i
 writes managed values, so removing the policy restores the user's own settings.
 
 If the browser cannot provide managed settings and none have ever been read, new logins are refused instead of
-falling back to an unmanaged server. A successfully read (possibly empty) policy is kept in the browser session,
-so a restarted background worker does not lose it while a later read fails.
+falling back to an unmanaged server. A successfully read, non-empty policy is kept in browser session storage so a
+restarted background worker can preserve enforcement while a subsequent read fails. A definitive empty policy
+clears the cached policy.
 
 Firefox rejects `storage.managed` when no native manifest or `3rdparty` policy exists; that is treated as a valid
 empty policy, so an ordinary Firefox/LibreWolf install without `vaultconnect.managed` can still log in.
