@@ -143,6 +143,27 @@ test('an empty initialization is retried automatically', async (t) => {
   assert.equal(mod.managedLoaded(), true);
 });
 
+test('an undefined response keeps a previously loaded policy', async () => {
+  let value = { lockMinutes: 30 };
+  const mod = await load(async () => value);
+  await mod.getManagedSettings();
+  assert.deepEqual(mod.session.managedPolicy, { lockMinutes: 30 });
+
+  value = undefined;
+  await mod.refreshManaged();
+  assert.deepEqual(await mod.getManagedSettings(), { lockMinutes: 30 });
+  assert.deepEqual(mod.session.managedPolicy, { lockMinutes: 30 });
+
+  value = { lockMinutes: 10 };
+  await mod.refreshManaged();
+  assert.deepEqual(await mod.getManagedSettings(), { lockMinutes: 10 });
+
+  value = {};
+  await mod.refreshManaged();
+  assert.deepEqual(await mod.getManagedSettings(), {});
+  assert.deepEqual(mod.session.managedPolicy, {});
+});
+
 test('a manifest-less Firefox is no policy, not an error', async () => {
   const mod = await load(async () => { throw new Error('Managed storage manifest not found'); });
   assert.deepEqual(await mod.getManagedSettings(), {});

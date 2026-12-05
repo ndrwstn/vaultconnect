@@ -109,8 +109,16 @@ async function read() {
   }
   try {
     const raw = await withTimeout(area.get(null));
-    // Firefox returns undefined while managed storage is initialising; retry that state for a while.
-    const next = normalizeManaged(raw ?? {});
+    if (raw == null) {
+      // The browser is still initialising (or returned no answer). Keep whatever policy is
+      // already in effect and do not overwrite the session cache with an empty policy.
+      status = "ok";
+      emptyFinal = false;
+      emptyRetries++;
+      scheduleEmptyRetry();
+      return { changed: false };
+    }
+    const next = normalizeManaged(raw);
     const json = JSON.stringify(next);
     const changed = json !== lastSuccessfulJson;
     lastSuccessfulJson = json;
@@ -121,12 +129,8 @@ async function read() {
       emptyRetries = 0;
       emptyFinal = false;
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-    } else if (raw == null) {
-      emptyFinal = false;
-      emptyRetries++;
-      scheduleEmptyRetry();
     } else {
-      // Chrome's explicit empty result (and a manifest-less Firefox are handled below):
+      // A definitive empty result (Chrome {} or Firefox's missing-manifest error below):
       // no policy exists, so there is nothing to poll for.
       emptyFinal = true;
       emptyRetries = 0;
