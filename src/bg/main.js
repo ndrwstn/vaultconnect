@@ -7,6 +7,7 @@
 
 import { openWindow } from '../ui/windows.js';
 import { state, session, getAccount, getSettings, patchSettings, touch, doSync, ensureRestored, structure, onVaultChanged, getKeyUnlock } from './store.js';
+import { getManagedSettings, onManagedChanged } from './managed.js';
 import { list, item, save, remove, addDefaults, secret, fill, matchesForActiveTab, activeTab } from './items.js';
 import { useGrant, issueGrant, needsReprompt, RepromptAction } from './reprompt.js';
 import { handlePageMessage, syncContentScript, pendingFor, dismissPending, pendingDraft, applyPendingUpdate, ALL_SITES, setOpenPopupHook } from './onpage.js';
@@ -20,6 +21,7 @@ import { clearClipboardHere, scheduleClipboardClear } from './clipboard.js';
 import { promptUnlockOnStartup } from './startup.js';
 import { moveToFolder, toCollection, toPersonal, removeFromCollection, folderCreate, folderRename, folderDelete } from './organize.js';
 import { API_LEVEL } from '../core/version.js';
+import { sameServer } from '../core/managed.js';
 import { normalizeGenerator } from '../core/generator.js';
 import { dlog, initDebug, setDebugEnabled, getDebugLog, clearDebugLog } from './debug.js';
 
@@ -27,6 +29,20 @@ const EXT_ORIGIN = chrome.runtime.getURL('');
 
 // Tell open extension pages (popup, settings) to refresh their view.
 onVaultChanged(() => broadcast({ type: 'vaultChanged' }));
+
+// Chrome applies policy changes at runtime: re-apply the side effects of managed settings.
+onManagedChanged(async () => {
+  try {
+    const s = await getSettings();
+    await setDebugEnabled(s.debugLog);
+    if (s.liveSync) await startLive(); else live.stop();
+    await broadcastConnection();
+    await syncContentScript();
+    broadcast({ type: 'settingsChanged' });
+  } catch (e) {
+    dlog('debug', 'applying managed settings failed', { error: e.message });
+  }
+});
 
 // ---------- keyboard command: fill best match; repeated presses cycle ----------
 
@@ -56,22 +72,23 @@ function flashBadge(text) {
 
 async function setSettings({ settings: s = {} }) {
   const cur = await getSettings();
-  const next = { ...cur };
-  if (Number.isInteger(s.lockMinutes) && s.lockMinutes >= 0) next.lockMinutes = s.lockMinutes;
-  if (Number.isInteger(s.clipboardSeconds) && s.clipboardSeconds >= 0) next.clipboardSeconds = s.clipboardSeconds;
-  if (typeof s.liveSync === 'boolean') next.liveSync = s.liveSync;
-  if ('newItemOrg' in s) next.newItemOrg = typeof s.newItemOrg === 'string' && s.newItemOrg ? s.newItemOrg : null;
-  if (Array.isArray(s.newItemCollections)) next.newItemCollections = s.newItemCollections.filter((x) => typeof x === 'string');
-  if (!next.newItemOrg) next.newItemCollections = [];
-  if (typeof s.keyInFields === 'boolean') next.keyInFields = s.keyInFields;
-  if (typeof s.savePrompt === 'boolean') next.savePrompt = s.savePrompt;
-  if (Array.isArray(s.blockedHosts)) next.blockedHosts = s.blockedHosts.filter((h) => typeof h === 'string' && h.length < 254);
-  if (typeof s.debugLog === 'boolean') next.debugLog = s.debugLog;
-  if (typeof s.passkeys === 'boolean') next.passkeys = s.passkeys;
-  if (typeof s.unlockOnStartup === 'boolean') next.unlockOnStartup = s.unlockOnStartup;
-  if (typeof s.preferKeyUnlock === 'boolean') next.preferKeyUnlock = s.preferKeyUnlock;
-  if (s.generator && typeof s.generator === 'object') next.generator = normalizeGenerator(s.generator);
-  await patchSettings(next);
+  const patch = {};
+  if (Number.isInteger(s.lockMinutes) && s.lockMinutes >= 0) patch.lockMinutes = s.lockMinutes;
+  if (Number.isInteger(s.clipboardSeconds) && s.clipboardSeconds >= 0) patch.clipboardSeconds = s.clipboardSeconds;
+  if (typeof s.liveSync === 'boolean') patch.liveSync = s.liveSync;
+  if ('newItemOrg' in s) patch.newItemOrg = typeof s.newItemOrg === 'string' && s.newItemOrg ? s.newItemOrg : null;
+  if (Array.isArray(s.newItemCollections)) patch.newItemCollections = s.newItemCollections.filter((x) => typeof x === 'string');
+  const org = 'newItemOrg' in patch ? patch.newItemOrg : cur.newItemOrg;
+  if (('newItemOrg' in s || 'newItemCollections' in s) && !org) patch.newItemCollections = [];
+  if (typeof s.keyInFields === 'boolean') patch.keyInFields = s.keyInFields;
+  if (typeof s.savePrompt === 'boolean') patch.savePrompt = s.savePrompt;
+  if (Array.isArray(s.blockedHosts)) patch.blockedHosts = s.blockedHosts.filter((h) => typeof h === 'string' && h.length < 254);
+  if (typeof s.debugLog === 'boolean') patch.debugLog = s.debugLog;
+  if (typeof s.passkeys === 'boolean') patch.passkeys = s.passkeys;
+  if (typeof s.unlockOnStartup === 'boolean') patch.unlockOnStartup = s.unlockOnStartup;
+  if (typeof s.preferKeyUnlock === 'boolean') patch.preferKeyUnlock = s.preferKeyUnlock;
+  if (s.generator && typeof s.generator === 'object') patch.generator = normalizeGenerator(s.generator);
+  const next = await patchSettings(patch);
   if (next.debugLog !== cur.debugLog) await setDebugEnabled(next.debugLog);
   dlog('debug', 'settings changed', { changed: Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(cur[k])) });
   if (next.liveSync !== cur.liveSync) { next.liveSync ? await startLive() : live.stop(); await broadcastConnection(); }
@@ -81,8 +98,17 @@ async function setSettings({ settings: s = {} }) {
 
 async function getSettingsFull() {
   const s = await getSettings();
-  const granted = await chrome.permissions.contains({ origins: ALL_SITES });
-  return { ...s, onPageGranted: granted };
+  const [granted, managed, account] = await Promise.all([
+    chrome.permissions.contains({ origins: ALL_SITES }),
+    getManagedSettings(),
+    getAccount(),
+  ]);
+  return {
+    ...s,
+    onPageGranted: granted,
+    managed,
+    managedServerMismatch: !!(managed.server && account && !sameServer(account.server, managed.server)),
+  };
 }
 
 // ---------- save prompt (toolbar +) for the active tab ----------

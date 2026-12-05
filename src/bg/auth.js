@@ -12,6 +12,8 @@ import {
   saveTokens, setAutoLockHandler, getSettings,
 } from './store.js';
 import { IS_FIREFOX } from '../core/env.js';
+import { sameServer } from '../core/managed.js';
+import { getManagedSettings } from './managed.js';
 import { clearAllPending } from './onpage.js';
 import { clearGrants } from './reprompt.js';
 import { live, startLive, updateIcon, setServerLogoutHandler } from './status.js';
@@ -323,9 +325,14 @@ export async function logout() {
 export async function prepareLogin({ server, email }) {
   const u = new URL(String(server));
   if (!/^https?:$/.test(u.protocol)) throw new Error('Invalid server URL');
+  const target = u.origin + u.pathname.replace(/\/$/, '');
+  const managed = await getManagedSettings();
+  if (managed.server && !sameServer(target, managed.server)) {
+    throw new Error('The server is managed by your organization');
+  }
   const e = String(email ?? '').trim();
   if (!e || e.length > 254) throw new Error('Invalid email');
-  await session.set({ pendingLogin: { server: u.origin + u.pathname.replace(/\/$/, ''), email: e, at: Date.now() } });
+  await session.set({ pendingLogin: { server: target, email: e, at: Date.now() } });
   return { ok: true };
 }
 

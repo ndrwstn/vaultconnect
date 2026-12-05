@@ -1,0 +1,55 @@
+{
+  "type": "object",
+  "properties": {
+    "server": {
+      "title": "Vaultwarden server URL",
+      "description": "Server used for new logins. Existing accounts on another server keep working until they are logged out.",
+      "type": "string"
+    },
+    "email": {
+      "title": "Email address",
+      "description": "Prefills the email field of the login form. Users may use another account.",
+      "type": "string"
+    },
+    "lockMinutes": {
+      "title": "Auto-lock after minutes",
+      "description": "Minutes without activity before the vault locks; 0 locks only when the browser restarts.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "clipboardSeconds": {
+      "title": "Clear the clipboard after seconds",
+      "description": "Seconds before a copied value is cleared; 0 keeps it.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "liveSync": {
+      "title": "Live sync",
+      "description": "Keep the vault in sync with the server while it is unlocked.",
+      "type": "boolean"
+    },
+    "debugLog": {
+      "title": "Debug log",
+      "description": "Record background communication (never secrets) in memory.",
+      "type": "boolean"
+    },
+    "preferKeyUnlock": {
+      "title": "Prefer the security key for unlocking",
+      "description": "Ask for a registered security key before the master password.",
+      "type": "boolean"
+    },
+    "unlockOnStartup": {
+      "title": "Ask for unlocking when the browser starts",
+      "description": "Open the unlock prompt at browser start.",
+      "type": "boolean"
+    },
+    "blockedHosts": {
+      "title": "Hosts without on-page features",
+      "description": "Hosts where the on-page key and save prompt are never shown. Added to the user's own list.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
