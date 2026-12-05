@@ -137,6 +137,9 @@ If the browser cannot provide managed settings and none have ever been read, new
 falling back to an unmanaged server. A successfully read (possibly empty) policy is kept in the browser session,
 so a restarted background worker does not lose it while a later read fails.
 
+Firefox rejects `storage.managed` when no native manifest or `3rdparty` policy exists; that is treated as a valid
+empty policy, so an ordinary Firefox/LibreWolf install without `vaultconnect.managed` can still log in.
+
 Without home-manager, use a Firefox `policies.json`:
 
 ```json

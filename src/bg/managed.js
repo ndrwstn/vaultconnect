@@ -23,6 +23,7 @@ let lastSuccessfulJson = "{}";
 let lastAttempt = 0;
 let everLoaded = false;
 let emptyRetries = 0;
+let emptyFinal = false; // a definitive empty policy (no retry needed)
 let inFlight = null;
 let queued = false;
 let retryTimer = null;
@@ -63,6 +64,9 @@ function hydrateSession() {
   return hydrated;
 }
 
+const isMissingPolicy = (error) =>
+  /managed storage manifest not found/i.test(String(error?.message ?? error ?? ""));
+
 const withTimeout = (promise) =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -82,7 +86,7 @@ const withTimeout = (promise) =>
   });
 
 function scheduleEmptyRetry() {
-  if (retryTimer || status !== "ok" || Object.keys(settings).length) return;
+  if (retryTimer || emptyFinal || status !== "ok" || Object.keys(settings).length) return;
   if (emptyRetries >= EMPTY_RETRIES || typeof setTimeout !== "function") return;
   retryTimer = setTimeout(() => {
     retryTimer = null;
@@ -100,28 +104,51 @@ async function read() {
     settings = {};
     status = "unsupported";
     everLoaded = true;
+    emptyFinal = true;
     return { changed: false };
   }
   try {
-    const next = normalizeManaged((await withTimeout(area.get(null))) ?? {});
+    const raw = await withTimeout(area.get(null));
+    // Firefox returns undefined while managed storage is initialising; retry that state for a while.
+    const next = normalizeManaged(raw ?? {});
     const json = JSON.stringify(next);
     const changed = json !== lastSuccessfulJson;
     lastSuccessfulJson = json;
     settings = next;
     status = "ok";
     everLoaded = true;
-    emptyRetries = 0;
-    if (retryTimer) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-    persist();
-    if (!Object.keys(settings).length) {
+    if (Object.keys(settings).length) {
+      emptyRetries = 0;
+      emptyFinal = false;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    } else if (raw == null) {
+      emptyFinal = false;
       emptyRetries++;
       scheduleEmptyRetry();
+    } else {
+      // Chrome's explicit empty result (and a manifest-less Firefox are handled below):
+      // no policy exists, so there is nothing to poll for.
+      emptyFinal = true;
+      emptyRetries = 0;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     }
+    persist();
     return { changed };
-  } catch {
+  } catch (e) {
+    if (isMissingPolicy(e)) {
+      // Firefox rejects when no native manifest/3rdparty policy exists. That is "no policy",
+      // not a broken managed-storage subsystem.
+      const changed = lastSuccessfulJson !== "{}";
+      lastSuccessfulJson = "{}";
+      settings = {};
+      status = "ok";
+      everLoaded = true;
+      emptyFinal = true;
+      emptyRetries = 0;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      persist();
+      return { changed };
+    }
     // Keep the last successful policy; an error must not silently turn into "no policy".
     status = "error";
     return { changed: false };
@@ -164,7 +191,7 @@ export function getManagedSettings() {
   if (inFlight) return inFlight.then(() => settings);
   if (status === "unsupported") return Promise.resolve(settings);
   if (status === "ok") {
-    if (Object.keys(settings).length || Date.now() - lastAttempt < RETRY_MS)
+    if (Object.keys(settings).length || emptyFinal || Date.now() - lastAttempt < RETRY_MS)
       return Promise.resolve(settings);
     return refresh().then(() => settings);
   }

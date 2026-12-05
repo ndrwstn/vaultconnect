@@ -132,13 +132,33 @@ test('a first-read failure with no cached policy stays unloaded', async () => {
   assert.equal(mod.managedLoaded(), false);
 });
 
-test('an empty policy is retried automatically', async (t) => {
+test('an empty initialization is retried automatically', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  let value = {};
+  let value;
   const mod = await load(async () => value);
   await mod.getManagedSettings();
   value = { lockMinutes: 30 };
   t.mock.timers.tick(5000);
   assert.deepEqual(await mod.getManagedSettings(), { lockMinutes: 30 });
   assert.equal(mod.managedLoaded(), true);
+});
+
+test('a manifest-less Firefox is no policy, not an error', async () => {
+  const mod = await load(async () => { throw new Error('Managed storage manifest not found'); });
+  assert.deepEqual(await mod.getManagedSettings(), {});
+  assert.equal(mod.managedStatus(), 'ok');
+  assert.equal(mod.managedLoaded(), true);
+});
+
+test('automatic empty retries stop after the budget', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let calls = 0;
+  const mod = await load(async () => { calls++; return undefined; });
+  await mod.getManagedSettings();
+  for (let i = 0; i < 10; i++) {
+    t.mock.timers.tick(5000);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.ok(calls <= 7, `expected at most 7 reads, got ${calls}`);
+  assert.deepEqual(await mod.getManagedSettings(), {});
 });
