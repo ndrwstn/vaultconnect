@@ -58,7 +58,9 @@ export class VaultwardenApi {
     const t0 = Date.now();
     const what = `${init.method ?? 'GET'} ${new URL(url).pathname}`;
     try {
-      const res = await fetch(url, init);
+      // The API is same-origin under `base`. Following a redirect would, on 307/308, replay the request
+      // body (the password-derived auth hash or a refresh token) to the redirect target. Refuse instead.
+      const res = await fetch(url, { ...init, redirect: 'error' });
       this.log?.(what, { status: res.status, ms: Date.now() - t0 });
       return res;
     } catch (e) {
