@@ -291,7 +291,8 @@
               default = null;
               description = ''
                 Managed settings written for the extension. Changes need a LibreWolf
-                restart (Firefox reads managed storage at start-up).
+                restart (Firefox reads managed storage at start-up). Requires
+                vaultconnect.install = true.
               '';
             };
 
@@ -303,6 +304,15 @@
           };
 
           config = lib.mkMerge [
+            {
+              assertions = [
+                {
+                  assertion = cfg.managed == null || cfg.install;
+                  message = "vaultconnect.managed requires vaultconnect.install = true.";
+                }
+              ];
+            }
+
             (lib.mkIf cfg.install {
               assertions = [
                 {

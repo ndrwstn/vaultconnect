@@ -63,7 +63,8 @@ node tools/build.mjs
 
 This writes `dist/vaultconnect-<version>-chrome.zip` and `dist/vaultconnect-<version>-firefox.xpi` (the `dist/`
 folder is cleared first). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
-`package.json` the same (three-part, e.g. `0.1.0`).
+`package.json` the same. Use the upstream version (e.g. `0.1.0`) or, for a fork build, a fourth component such as
+`0.1.2.1` (letters are rejected by the add-on validator and Chrome).
 
 **Nix** (flake, XPI for Firefox/LibreWolf, Node 24 in the build):
 
@@ -91,8 +92,9 @@ programs.librewolf.package = null; # keep a LibreWolf installed elsewhere
 vaultconnect.install = true;       # profiles: vaultconnect.profiles = [ "default" ];
 ```
 
-`vaultconnect.install` only installs the extension. VaultConnect's own settings (server address, email, options)
-are entered in its UI; it does not read managed storage (`storage.managed`), so they cannot be set through Nix.
+`vaultconnect.install` installs the extension. Its settings come from the settings page, or from
+`vaultconnect.managed` below for browser-managed values. Secrets (master password, tokens, security keys) are
+never configured through Nix.
 
 The current XPI is unsigned, so the module sets `xpinstall.signatures.required = false` by default. For a signed
 build, set `vaultconnect.allowUnsigned = false;` and install it through signing or a policy instead.
@@ -125,7 +127,8 @@ Supported keys: `server`, `email`, `lockMinutes`, `clipboardSeconds`, `liveSync`
 storage at start-up).
 
 The per-user manifest is owned by the user; the `3rdparty` policy is the enforced variant for managed installs.
-The extension never writes managed values, so removing the policy restores the user's own settings.
+With `programs.librewolf.package = null` only the manifest is read: the policy is ignored. The extension never
+writes managed values, so removing the policy restores the user's own settings.
 
 Without home-manager, use a Firefox `policies.json`:
 
@@ -145,8 +148,10 @@ Without home-manager, use a Firefox `policies.json`:
 }
 ```
 
-Chromium uses the same values under `3rdparty.extensions.<chrome-extension-id>`; its store id differs from the
-Gecko id. Chrome validates the values against `managed-schema.json`; Firefox does not need the schema.
+Chromium reads the same values from its enterprise policy under `3rdparty.extensions.<chrome-extension-id>`
+(registry on Windows, managed preferences on macOS, a JSON file in the policy directory on Linux); its store id
+differs from the Gecko id. Chrome validates the values against `managed-schema.json`; Firefox does not need the
+schema.
 
 **2. Log in**
 
