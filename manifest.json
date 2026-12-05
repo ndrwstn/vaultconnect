@@ -3,7 +3,7 @@
   "name": "__MSG_extName__",
   "short_name": "VaultConnect",
   "description": "__MSG_extDesc__",
-  "version": "0.1.2.4",
+  "version": "0.1.2.1",
   "homepage_url": "https://github.com/mrwiora/vaultconnect",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzBPiaDdSdhw1J0jf7NDybr2RwGQEmReFlu9sBpUPQSqrs4+DvJe42N6yXEcWsiP3PNAJMDTNOwg88s8hQCuo2yGWVS+fFoFDdHx593weeg9VN5xl4Z4praQWf8sRs9GRC5hkX6vlnr7CdYIMWAO0jZJ16UZU9bI7/5R3MdS+mc9thGemodleRaFkbd0yBn01oD1yHLZMLHjexgac1HGAFOX7wUFP7NW2yX2pkaR/mETAJDRec64tDAB00A+ZUTHHWaXsmXKe5BWA+j8w/FA3Yfjit2mAouqczoXf53xdbCHIXdmBApgpK4uMNqg/ZYV3f9+qHjB7DyUQTGwhIyeXRwIDAQAB",
   "default_locale": "en",
