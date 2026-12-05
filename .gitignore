@@ -1,6 +1,8 @@
 .local/
 dist/
 node_modules/
+result
+result-*
 *.tar.gz
 *.zip
 *.xpi
