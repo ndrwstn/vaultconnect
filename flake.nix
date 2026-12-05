@@ -25,6 +25,7 @@
       # not influence the package hash.
       extensionFiles = [
         ./manifest.json
+        ./managed-schema.json
         ./_locales
         ./icons
         ./src
@@ -146,12 +147,14 @@
                   jq -e --arg v "${version}" --arg id "${extid}" '
                     .version == $v
                     and .browser_specific_settings.gecko.id == $id
+                    and .storage.managed_schema == "managed-schema.json"
                     and (.minimum_chrome_version == null)
                     and (.background.service_worker == null)
                     and ([.permissions[] | select(. == "offscreen")] | length == 0)
                   ' manifest.json
 
                   unzip -Z1 "$xpi" | grep -qx 'src/bg/main.js'
+                  unzip -Z1 "$xpi" | grep -qx 'managed-schema.json'
                   unzip -Z1 "$xpi" | grep -qx '_locales/en/messages.json'
                   unzip -Z1 "$xpi" | grep -q '^vendor/hash-wasm/argon2.umd.min.js$'
                   if unzip -Z1 "$xpi" | grep -q '^src/offscreen/'; then
@@ -207,9 +210,8 @@
       checks = forAllSystems (pkgs: (perSystem pkgs).checks);
       formatter = forAllSystems (pkgs: (perSystem pkgs).formatter);
 
-      # Installs the extension into home-manager managed LibreWolf profiles.
-      # It configures the browser, not VaultConnect itself (the extension has no
-      # storage.managed support; server and settings are entered in its UI).
+      # Installs the extension into home-manager managed LibreWolf profiles and,
+      # optionally, writes managed settings (chrome.storage.managed) for it.
       homeModules.default =
         {
           config,
@@ -234,6 +236,65 @@
               '';
             };
 
+            managed = lib.mkOption {
+              type = lib.types.nullOr (
+                lib.types.submodule {
+                  options = {
+                    server = lib.mkOption {
+                      type = lib.types.nullOr lib.types.str;
+                      default = null;
+                      description = "Vaultwarden server for new logins.";
+                    };
+                    email = lib.mkOption {
+                      type = lib.types.nullOr lib.types.str;
+                      default = null;
+                      description = "Default email shown in the login form.";
+                    };
+                    lockMinutes = lib.mkOption {
+                      type = lib.types.nullOr lib.types.ints.unsigned;
+                      default = null;
+                      description = "Auto-lock after this many minutes without activity (0 = only on browser restart).";
+                    };
+                    clipboardSeconds = lib.mkOption {
+                      type = lib.types.nullOr lib.types.ints.unsigned;
+                      default = null;
+                      description = "Clear copied values after this many seconds (0 = never).";
+                    };
+                    liveSync = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Keep the vault in sync while unlocked.";
+                    };
+                    debugLog = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Record background communication (never secrets).";
+                    };
+                    preferKeyUnlock = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Ask for a security key before the master password.";
+                    };
+                    unlockOnStartup = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Open the unlock prompt when the browser starts.";
+                    };
+                    blockedHosts = lib.mkOption {
+                      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+                      default = null;
+                      description = "Hosts without on-page features (merged with the user's own list).";
+                    };
+                  };
+                }
+              );
+              default = null;
+              description = ''
+                Managed settings written for the extension. Changes need a LibreWolf
+                restart (Firefox reads managed storage at start-up).
+              '';
+            };
+
             profiles = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = [ "default" ];
@@ -241,25 +302,58 @@
             };
           };
 
-          config = lib.mkIf cfg.install {
-            assertions = [
+          config = lib.mkMerge [
+            (lib.mkIf cfg.install {
+              assertions = [
+                {
+                  assertion = config.programs.librewolf.enable;
+                  message = "vaultconnect.install requires programs.librewolf.enable = true (it manages LibreWolf profiles).";
+                }
+              ];
+
+              # Profile-scope extensions need sideloading enabled; signature checks
+              # only have to be off while the XPI is unsigned.
+              programs.librewolf.settings = lib.mkMerge [
+                { "extensions.autoDisableScopes" = 0; }
+                (lib.mkIf cfg.allowUnsigned { "xpinstall.signatures.required" = false; })
+              ];
+
+              programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
+                extensions.packages = [ package ];
+              });
+            })
+
+            (lib.mkIf (cfg.install && cfg.managed != null) (
+              let
+                data = lib.filterAttrs (_: value: value != null) cfg.managed;
+                # Per-user managed-storage manifest: works with a system-wide LibreWolf
+                # (programs.librewolf.package = null). LibreWolf reads native manifests
+                # from its own directories, not Firefox's ~/.mozilla.
+                manifestPath =
+                  if pkgs.stdenv.hostPlatform.isDarwin then
+                    "Library/Application Support/LibreWolf/ManagedStorage/${extid}.json"
+                  else
+                    ".librewolf/managed-storage/${extid}.json";
+              in
               {
-                assertion = config.programs.librewolf.enable;
-                message = "vaultconnect.install requires programs.librewolf.enable = true (it manages LibreWolf profiles).";
+                home.file.${manifestPath}.text = builtins.toJSON {
+                  name = extid;
+                  description = "VaultConnect managed settings";
+                  type = "storage";
+                  data = data;
+                };
+
+                # The enforced variant when Home Manager wraps LibreWolf itself; the
+                # 3rdparty policy wins over the per-user manifest. Ignored with
+                # programs.librewolf.package = null.
+                programs.librewolf.policies."3rdparty" = {
+                  Extensions = {
+                    ${extid} = data;
+                  };
+                };
               }
-            ];
-
-            # Profile-scope extensions need sideloading enabled; signature checks
-            # only have to be off while the XPI is unsigned.
-            programs.librewolf.settings = lib.mkMerge [
-              { "extensions.autoDisableScopes" = 0; }
-              (lib.mkIf cfg.allowUnsigned { "xpinstall.signatures.required" = false; })
-            ];
-
-            programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
-              extensions.packages = [ package ];
-            });
-          };
+            ))
+          ];
         };
     };
 }

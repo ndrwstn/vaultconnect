@@ -1184,5 +1184,14 @@
   },
   "passkeyRemoveNote": {
     "message": "Marked passkeys are deleted with Save. This removes them from the vault only: remove them in the website's account settings as well."
+  },
+  "managedNote": {
+    "message": "Some settings are managed by your organization."
+  },
+  "managedSetting": {
+    "message": "Managed by your organization"
+  },
+  "managedServerMismatch": {
+    "message": "This vault's server differs from the server set by your organization. Log out and log in again to use the managed server."
   }
 }

@@ -34,6 +34,9 @@
     "page": "src/options/options.html",
     "open_in_tab": true
   },
+  "storage": {
+    "managed_schema": "managed-schema.json"
+  },
   "permissions": [
     "storage",
     "activeTab",

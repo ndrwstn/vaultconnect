@@ -31,11 +31,12 @@ async function refresh(passive = false) {
   $('update').hidden = sameVersion(st);
   $('settings-body').hidden = !sameVersion(st);
   if (!sameVersion(st)) return;
-  renderAccount(st);
+  const s = await send('getSettings');
+  renderAccount(st, s.managed ?? {});
+  $('managed-warning').hidden = !s.managedServerMismatch;
   // Cards that need a login (or an unlocked vault) stay in place, greyed out, with a note why.
   setInactive($('keys-section'), st.configured ? null : t('needLogin'));
   await renderKeys(st.configured && st.unlocked, st.configured);
-  const s = await send('getSettings');
   $('lock-minutes').value = String(s.lockMinutes);
   $('clip-seconds').value = String(s.clipboardSeconds);
   $('live-sync').checked = s.liveSync;
@@ -45,12 +46,37 @@ async function refresh(passive = false) {
   $('unlock-startup').checked = !!s.unlockOnStartup;
   $('prefer-key').checked = s.preferKeyUnlock !== false;
   renderGenerator(normalizeGenerator(s.generator));
-  renderBlocked(s.blockedHosts);
+  renderBlocked(s.blockedHosts, s.managed?.blockedHosts ?? []);
   $('debug-log').checked = !!s.debugLog;
   renderDebug().catch(() => {});
   await renderNewItems(st, s, passive);
   await renderStats(st);
+  applyManaged(s.managed ?? {});
   if (!$('organize').hidden) await renderOrganize(st, passive);
+}
+
+// Settings that a policy owns: the control is shown but disabled. The policy values arrive with
+// getSettings; editing is rejected by the background too.
+const MANAGED_FIELDS = {
+  lockMinutes: ['lock-minutes'],
+  clipboardSeconds: ['clip-seconds'],
+  liveSync: ['live-sync'],
+  debugLog: ['debug-log'],
+  preferKeyUnlock: ['prefer-key'],
+  unlockOnStartup: ['unlock-startup'],
+  server: ['server'],
+};
+
+function applyManaged(managed) {
+  for (const [key, ids] of Object.entries(MANAGED_FIELDS)) {
+    const on = Object.hasOwn(managed, key);
+    for (const id of ids) {
+      $(id).disabled = on;
+      if (on) $(id).title = t('managedSetting');
+      else $(id).removeAttribute('title');
+    }
+  }
+  $('managed-note').hidden = !Object.keys(managed).length;
 }
 
 // ---------- tabs: General / Organize (#organize opens the second, e.g. from the popup) ----------
@@ -80,7 +106,7 @@ refresh();
 // Refresh when the vault changes (e.g. unlocked in the popup, or an organisation was added).
 // Background events (vault changed, locked/unlocked elsewhere, connection): redraw without counting as activity.
 chrome.runtime.onMessage.addListener((m) => {
-  if (m?.type === 'vaultChanged' || m?.type === 'connectionChanged') refresh(true).catch(() => {});
+  if (m?.type === 'vaultChanged' || m?.type === 'connectionChanged' || m?.type === 'settingsChanged') refresh(true).catch(() => {});
 });
 
 for (const id of ['lock-minutes', 'clip-seconds']) {
@@ -104,10 +130,16 @@ for (const [id, key] of [['key-in-fields', 'keyInFields'], ['save-prompt', 'save
   };
 }
 
-function renderBlocked(hosts) {
+function renderBlocked(hosts, managedHosts = []) {
   $('blocked-wrap').hidden = !hosts.length;
+  const locked = new Set(managedHosts);
   $('blocked').replaceChildren(...hosts.map((h) => {
     const li = document.createElement('li');
+    li.append(document.createTextNode(h));
+    if (locked.has(h)) {
+      li.title = t('managedSetting'); // a policy entry cannot be removed here
+      return li;
+    }
     const b = document.createElement('button');
     b.type = 'button';
     b.title = t('remove');
@@ -116,9 +148,9 @@ function renderBlocked(hosts) {
       const s = await send('getSettings');
       const next = s.blockedHosts.filter((x) => x !== h);
       await send('setSettings', { settings: { blockedHosts: next } });
-      renderBlocked(next);
+      renderBlocked(next, s.managed?.blockedHosts ?? []);
     };
-    li.append(document.createTextNode(h), b);
+    li.append(b);
     return li;
   }));
 }
@@ -135,7 +167,7 @@ function setPart(el, inactive) {
 let loggedIn = false;
 
 /** Server login card: same fields and buttons in every state; what does not apply is greyed out. */
-function renderAccount(st) {
+function renderAccount(st, managed = {}) {
   loggedIn = st.configured;
   const locked = loggedIn && !st.unlocked;
   $('account-state').textContent = !loggedIn ? t('notLoggedIn')
@@ -143,6 +175,10 @@ function renderAccount(st) {
   if (loggedIn) {
     $('server').value = st.server;
     $('email').value = st.email;
+  } else {
+    // A managed server is fixed; the email is only a prefill because accounts differ per user.
+    if (managed.server) $('server').value = managed.server;
+    if (managed.email && !$('email').value) $('email').value = managed.email;
   }
   setPart($('login-fields'), loggedIn);
   // One main button: "Log in" (opens the popup to log in) or "Unlock" (opens it to unlock); greyed when unlocked.

@@ -8,7 +8,7 @@ import { deflateRawSync, crc32 } from 'node:zlib';
 
 const root = new URL('..', import.meta.url).pathname;
 const dist = join(root, 'dist');
-const SHARED = ['_locales', 'icons', 'src', 'vendor', 'LICENSE'];
+const SHARED = ['_locales', 'icons', 'src', 'vendor', 'LICENSE', 'managed-schema.json'];
 
 const base = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
 // `key` pins the extension id for unpacked installs only: the Chrome Web Store rejects it (the store assigns the

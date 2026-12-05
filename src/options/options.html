@@ -21,12 +21,14 @@
     <button type="button" role="tab" id="tab-organize" aria-controls="organize" aria-selected="false" tabindex="-1" data-i18n="tabOrganize"></button>
   </nav>
   <div id="general" role="tabpanel" aria-labelledby="tab-general">
+  <p class="inactive-note" id="managed-note" hidden data-i18n="managedNote"></p>
   <div class="group">
     <h2 class="group-title" data-i18n="account"></h2>
     <div class="cols">
   <section id="account-section">
     <h3 class="card-title"><span data-i18n="serverLogin"></span><span id="conn"></span></h3>
     <p class="inactive-note" id="account-state"></p>
+    <p class="inactive-note" id="managed-warning" hidden data-i18n="managedServerMismatch"></p>
     <form id="login" autocomplete="on">
       <div id="login-fields">
         <label for="server" data-i18n="serverUrl"></label>

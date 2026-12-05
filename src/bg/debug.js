@@ -5,6 +5,7 @@
 // looks sensitive as a second line of defence. Kept in memory and storage.session (RAM) only.
 
 import { API_LEVEL } from '../core/version.js';
+import { getManagedSettings } from './managed.js';
 
 const MAX_ENTRIES = 500;
 
@@ -20,8 +21,11 @@ let ready = null;
 /** Load setting + entries (after a worker restart the log continues). */
 export function initDebug() {
   ready ??= (async () => {
-    const { settings } = await chrome.storage.local.get('settings');
-    enabled = !!settings?.debugLog;
+    const [{ settings }, managed] = await Promise.all([
+      chrome.storage.local.get('settings'),
+      getManagedSettings(),
+    ]);
+    enabled = typeof managed.debugLog === 'boolean' ? managed.debugLog : !!settings?.debugLog;
     if (enabled) entries = (await chrome.storage.session.get('debugLog')).debugLog ?? [];
   })().catch(() => {});
   return ready;
