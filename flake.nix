@@ -221,6 +221,7 @@
         }:
         let
           cfg = config.vaultconnect;
+          defaultPackage = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
         in
         {
           options.vaultconnect = {
@@ -228,7 +229,7 @@
 
             package = lib.mkOption {
               type = lib.types.package;
-              default = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
+              default = defaultPackage;
               defaultText = lib.literalExpression "self.packages.\${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi";
               description = ''
                 XPI package to install. Override with a signed build when
@@ -334,7 +335,14 @@
               # Profile-scope extensions need sideloading enabled; signature checks
               # only have to be off while the XPI is unsigned.
               programs.librewolf.settings = lib.mkMerge [
-                { "extensions.autoDisableScopes" = 0; }
+                (
+                  if !cfg.allowUnsigned && cfg.package.drvPath == defaultPackage.drvPath then
+                    lib.warn
+                      "VaultConnect: allowUnsigned = false but the default XPI is unsigned; set allowUnsigned = true or provide a signed vaultconnect.package."
+                      { "extensions.autoDisableScopes" = 0; }
+                  else
+                    { "extensions.autoDisableScopes" = 0; }
+                )
                 (lib.mkIf cfg.allowUnsigned (
                   lib.warn
                     "VaultConnect: allowUnsigned = true disables add-on signature checks for the whole LibreWolf profile; prefer a signed XPI."

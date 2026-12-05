@@ -100,6 +100,8 @@ never configured through Nix.
 The flake builds an unsigned XPI, so it needs `vaultconnect.allowUnsigned = true;`; that switches off add-on
 signature checks for the whole browser, not only for VaultConnect. Prefer a signed build via
 `vaultconnect.package` (or your own policy/signing flow) when sharing the module.
+Existing configurations that relied on the previous default must add `vaultconnect.allowUnsigned = true;`;
+the module warns when the default unsigned XPI is used with signature checks left on.
 
 Without home-manager, use
 `${inputs.vaultconnect.packages.${system}.vaultconnect-xpi}/vaultconnect.xpi` and install it yourself, for example
