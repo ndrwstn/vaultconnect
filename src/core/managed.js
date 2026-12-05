@@ -110,14 +110,14 @@ export function mergeSettings(defaults, localSettings, managed) {
 }
 
 /**
- * Strips managed scalar keys from a settings patch so the UI cannot shadow a policy.
- * blockedHosts is different: storage.local keeps the user's personal list, while the managed hosts
- * are added back at read time. Callers must pass personal hosts, never the effective union.
+ * Strips only the scalar keys that the policy actually manages, so ordinary users can still change
+ * everything else. blockedHosts is different: storage.local keeps the user's personal list, while
+ * the managed hosts are added back at read time.
  */
-export function withoutManaged(patch) {
+export function withoutManaged(patch, managed = {}) {
   const out = { ...(patch ?? {}) };
   for (const key of MANAGED_SETTINGS_KEYS) {
-    if (key !== "blockedHosts") delete out[key];
+    if (key !== "blockedHosts" && Object.hasOwn(managed, key)) delete out[key];
   }
   return out;
 }

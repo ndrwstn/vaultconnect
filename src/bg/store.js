@@ -73,7 +73,7 @@ export const getSettings = async () => mergeSettings(
  * blockedHosts is the user's personal list; the policy hosts are added back when settings are read.
  */
 export async function patchSettings(patch) {
-  const clean = withoutManaged(patch);
+  const clean = withoutManaged(patch, await getManagedSettings());
   const stored = { ...(await getStoredSettings()), ...clean };
   await local.set({ settings: stored });
   return getSettings();

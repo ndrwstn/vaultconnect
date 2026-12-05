@@ -105,17 +105,29 @@ test('removing the policy restores local values', () => {
   );
 });
 
-test("withoutManaged strips managed scalars but keeps the personal blocked list", () => {
+test("withoutManaged leaves unmanaged settings alone", () => {
+  const patch = {
+    lockMinutes: 5,
+    liveSync: false,
+    blockedHosts: ['local.example'],
+    debugLog: true,
+  };
+  assert.deepEqual(withoutManaged(patch, {}), patch);
+});
+
+test("withoutManaged strips only the keys the policy manages", () => {
   assert.deepEqual(
-    withoutManaged({
-      lockMinutes: 1,
-      liveSync: true,
-      blockedHosts: ['local.example', 'managed.example'],
-      debugLog: true,
-    }),
-    { blockedHosts: ['local.example', 'managed.example'] },
+    withoutManaged(
+      {
+        lockMinutes: 1,
+        liveSync: true,
+        blockedHosts: ['local.example', 'managed.example'],
+        debugLog: true,
+      },
+      { liveSync: false, blockedHosts: ['managed.example'] },
+    ),
+    { lockMinutes: 1, blockedHosts: ['local.example', 'managed.example'], debugLog: true },
   );
-  assert.deepEqual(withoutManaged({ blockedHosts: ['local.example'] }), { blockedHosts: ['local.example'] });
 });
 
 test('personalBlockedHosts keeps personal entries that the policy also blocks', () => {
