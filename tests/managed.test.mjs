@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Managed (policy) settings: validation, precedence and the blocked-hosts union.
+// Managed (policy) settings: validation, precedence, bounds and the personal blocked-host list.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mergeSettings, normalizeManaged, normalizeServer, sameServer, withoutManaged,
+  mergeSettings, normalizeManaged, normalizeServer, personalBlockedHosts, sameServer,
+  serverAllowed, withoutManaged,
 } from '../src/core/managed.js';
 
 const DEFAULTS = Object.freeze({
@@ -61,6 +62,16 @@ test('normalizeManaged ignores missing, invalid and wrongly typed values', () =>
   );
 });
 
+test('normalizeManaged rejects values outside the timer bounds', () => {
+  assert.deepEqual(
+    normalizeManaged({ lockMinutes: 1441, clipboardSeconds: 3601, email: 'user@example.org' }),
+    { email: 'user@example.org' },
+  );
+  assert.deepEqual(normalizeManaged({ lockMinutes: Number.MAX_SAFE_INTEGER + 1 }), {});
+  assert.equal(normalizeManaged({ lockMinutes: 1440 }).lockMinutes, 1440);
+  assert.equal(normalizeManaged({ clipboardSeconds: 3600 }).clipboardSeconds, 3600);
+});
+
 test('mergeSettings: managed scalars win, blockedHosts is a union', () => {
   assert.deepEqual(
     mergeSettings(
@@ -80,6 +91,13 @@ test('mergeSettings: managed scalars win, blockedHosts is a union', () => {
   );
 });
 
+test('mergeSettings replaces invalid stored timer values with the defaults', () => {
+  assert.deepEqual(
+    mergeSettings(DEFAULTS, { lockMinutes: 1e9, clipboardSeconds: -5 }, {}),
+    { ...DEFAULTS },
+  );
+});
+
 test('removing the policy restores local values', () => {
   assert.deepEqual(
     mergeSettings(DEFAULTS, { lockMinutes: 10, blockedHosts: ['local.example'] }, {}),
@@ -87,15 +105,29 @@ test('removing the policy restores local values', () => {
   );
 });
 
-test("withoutManaged strips policy keys but keeps the user's own blocked hosts", () => {
+test("withoutManaged strips managed scalars but keeps the personal blocked list", () => {
   assert.deepEqual(
-    withoutManaged(
-      { lockMinutes: 1, liveSync: true, blockedHosts: ['local.example', 'managed.example'], debugLog: true },
-      { liveSync: false, blockedHosts: ['managed.example'] },
-    ),
-    { blockedHosts: ['local.example'] },
+    withoutManaged({
+      lockMinutes: 1,
+      liveSync: true,
+      blockedHosts: ['local.example', 'managed.example'],
+      debugLog: true,
+    }),
+    { blockedHosts: ['local.example', 'managed.example'] },
   );
-  assert.deepEqual(withoutManaged({ blockedHosts: ['local.example'] }, {}), { blockedHosts: ['local.example'] });
+  assert.deepEqual(withoutManaged({ blockedHosts: ['local.example'] }), { blockedHosts: ['local.example'] });
+});
+
+test('personalBlockedHosts keeps personal entries that the policy also blocks', () => {
+  // VC-04: the user's own example.com must survive the policy lifecycle.
+  assert.deepEqual(
+    personalBlockedHosts(
+      ['example.com', 'another.com', 'managed.example'],
+      { blockedHosts: ['example.com', 'managed.example'] },
+    ),
+    ['another.com'],
+  );
+  assert.deepEqual(personalBlockedHosts(['EXAMPLE.com', 'b.example'], {}), ['b.example', 'example.com']);
 });
 
 test('server comparison ignores a trailing slash and rejects other URLs', () => {
@@ -105,4 +137,11 @@ test('server comparison ignores a trailing slash and rejects other URLs', () => 
   assert.equal(sameServer('https://vault.example.org/sub/', 'https://vault.example.org/sub'), true);
   assert.equal(sameServer('https://vault.example.org', 'https://other.example.org'), false);
   assert.equal(sameServer('https://vault.example.org', null), false);
+});
+
+test('serverAllowed applies a managed server to later login steps', () => {
+  assert.equal(serverAllowed('https://vault.example.org', {}), true);
+  assert.equal(serverAllowed('https://vault.example.org', { server: 'https://vault.example.org' }), true);
+  assert.equal(serverAllowed('https://other.example.org', { server: 'https://vault.example.org' }), false);
+  assert.equal(serverAllowed(null, { server: 'https://vault.example.org' }), false);
 });

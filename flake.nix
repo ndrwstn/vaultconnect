@@ -221,18 +221,28 @@
         }:
         let
           cfg = config.vaultconnect;
-          package = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
         in
         {
           options.vaultconnect = {
             install = lib.mkEnableOption "the VaultConnect extension for LibreWolf";
 
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
+              defaultText = lib.literalExpression "self.packages.\${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi";
+              description = ''
+                XPI package to install. Override with a signed build when
+                allowUnsigned is false.
+              '';
+            };
+
             allowUnsigned = lib.mkOption {
               type = lib.types.bool;
-              default = true;
+              default = false;
               description = ''
                 Disable the browser's add-on signature requirement so the unsigned
-                XPI from this flake loads. Set to false when installing a signed build.
+                XPI from this flake loads. This applies to the whole browser, not
+                only VaultConnect; prefer a signed XPI for shared or production use.
               '';
             };
 
@@ -251,12 +261,12 @@
                       description = "Default email shown in the login form.";
                     };
                     lockMinutes = lib.mkOption {
-                      type = lib.types.nullOr lib.types.ints.unsigned;
+                      type = lib.types.nullOr (lib.types.ints.between 0 1440);
                       default = null;
                       description = "Auto-lock after this many minutes without activity (0 = only on browser restart).";
                     };
                     clipboardSeconds = lib.mkOption {
-                      type = lib.types.nullOr lib.types.ints.unsigned;
+                      type = lib.types.nullOr (lib.types.ints.between 0 3600);
                       default = null;
                       description = "Clear copied values after this many seconds (0 = never).";
                     };
@@ -325,11 +335,17 @@
               # only have to be off while the XPI is unsigned.
               programs.librewolf.settings = lib.mkMerge [
                 { "extensions.autoDisableScopes" = 0; }
-                (lib.mkIf cfg.allowUnsigned { "xpinstall.signatures.required" = false; })
+                (lib.mkIf cfg.allowUnsigned (
+                  lib.warn
+                    "VaultConnect: allowUnsigned = true disables add-on signature checks for the whole LibreWolf profile; prefer a signed XPI."
+                    {
+                      "xpinstall.signatures.required" = false;
+                    }
+                ))
               ];
 
               programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
-                extensions.packages = [ package ];
+                extensions.packages = [ cfg.package ];
               });
             })
 

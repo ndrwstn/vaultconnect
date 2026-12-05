@@ -90,14 +90,16 @@ imports = [ inputs.vaultconnect.homeModules.default ];
 programs.librewolf.enable = true;
 programs.librewolf.package = null; # keep a LibreWolf installed elsewhere
 vaultconnect.install = true;       # profiles: vaultconnect.profiles = [ "default" ];
+vaultconnect.allowUnsigned = true; # this XPI is unsigned: disables signature checks browser-wide
 ```
 
 `vaultconnect.install` installs the extension. Its settings come from the settings page, or from
 `vaultconnect.managed` below for browser-managed values. Secrets (master password, tokens, security keys) are
 never configured through Nix.
 
-The current XPI is unsigned, so the module sets `xpinstall.signatures.required = false` by default. For a signed
-build, set `vaultconnect.allowUnsigned = false;` and install it through signing or a policy instead.
+The flake builds an unsigned XPI, so it needs `vaultconnect.allowUnsigned = true;`; that switches off add-on
+signature checks for the whole browser, not only for VaultConnect. Prefer a signed build via
+`vaultconnect.package` (or your own policy/signing flow) when sharing the module.
 
 Without home-manager, use
 `${inputs.vaultconnect.packages.${system}.vaultconnect-xpi}/vaultconnect.xpi` and install it yourself, for example
@@ -122,9 +124,10 @@ vaultconnect.managed = {
 };
 ```
 
-Supported keys: `server`, `email`, `lockMinutes`, `clipboardSeconds`, `liveSync`, `debugLog`,
+Supported keys: `server`, `email`, `lockMinutes` (0–1440), `clipboardSeconds` (0–3600), `liveSync`, `debugLog`,
 `preferKeyUnlock`, `unlockOnStartup`, `blockedHosts`. Restart LibreWolf after a change (Firefox reads managed
-storage at start-up).
+storage at start-up). `blockedHosts` is a union: policy entries cannot be removed in the settings page, and the
+user's own entries survive removing the policy.
 
 The per-user manifest is owned by the user; the `3rdparty` policy is the enforced variant for managed installs.
 With `programs.librewolf.package = null` only the manifest is read: the policy is ignored. The extension never

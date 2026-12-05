@@ -6,6 +6,8 @@
 // supplies values, so this module validates them again and decides what a managed value means:
 // enforced over local settings, except blockedHosts, which is merged with the user's own list.
 
+import { isClipboardSeconds, isLockMinutes } from "./settings.js";
+
 export const MANAGED_SETTINGS_KEYS = Object.freeze([
   "server",
   "email",
@@ -33,6 +35,19 @@ export const normalizeHost = (host) =>
     .trim()
     .toLowerCase();
 
+/** De-duplicated, lower-cased, sorted host list. */
+export function normalizeBlockedHosts(hosts) {
+  if (!Array.isArray(hosts)) return [];
+  return [
+    ...new Set(
+      hosts
+        .filter((host) => typeof host === "string")
+        .map(normalizeHost)
+        .filter((host) => host && host.length < MAX_HOST),
+    ),
+  ].sort();
+}
+
 /** Server URL as used by the API: origin plus path without a trailing slash, or null if invalid. */
 export function normalizeServer(value) {
   try {
@@ -49,6 +64,10 @@ export const sameServer = (a, b) => {
   return !!left && left === normalizeServer(b);
 };
 
+/** False when a managed server exists and the target is a different server. */
+export const serverAllowed = (server, managed) =>
+  !managed?.server || sameServer(server, managed.server);
+
 /** Validates managed-storage data; unknown keys and invalid values are dropped. */
 export function normalizeManaged(raw) {
   const out = {};
@@ -62,22 +81,13 @@ export function normalizeManaged(raw) {
     const email = raw.email.trim();
     if (email && email.length <= MAX_EMAIL) out.email = email;
   }
-  if (Number.isInteger(raw.lockMinutes) && raw.lockMinutes >= 0)
-    out.lockMinutes = raw.lockMinutes;
-  if (Number.isInteger(raw.clipboardSeconds) && raw.clipboardSeconds >= 0)
+  if (isLockMinutes(raw.lockMinutes)) out.lockMinutes = raw.lockMinutes;
+  if (isClipboardSeconds(raw.clipboardSeconds))
     out.clipboardSeconds = raw.clipboardSeconds;
   for (const key of BOOLEAN_KEYS)
     if (typeof raw[key] === "boolean") out[key] = raw[key];
-  if (Array.isArray(raw.blockedHosts)) {
-    out.blockedHosts = [
-      ...new Set(
-        raw.blockedHosts
-          .filter((host) => typeof host === "string")
-          .map(normalizeHost)
-          .filter((host) => host && host.length < MAX_HOST),
-      ),
-    ].sort();
-  }
+  if (Array.isArray(raw.blockedHosts))
+    out.blockedHosts = normalizeBlockedHosts(raw.blockedHosts);
   return out;
 }
 
@@ -87,37 +97,37 @@ export function normalizeManaged(raw) {
  */
 export function mergeSettings(defaults, localSettings, managed) {
   const merged = { ...defaults, ...(localSettings ?? {}), ...(managed ?? {}) };
-  const hosts = new Set(
-    [...(localSettings?.blockedHosts ?? []), ...(managed?.blockedHosts ?? [])]
-      .map(normalizeHost)
-      .filter((host) => host && host.length < MAX_HOST),
-  );
-  merged.blockedHosts = [...hosts].sort();
+  // Old storage or a hand-written policy entry must not produce an unbounded timer.
+  if (!isLockMinutes(merged.lockMinutes))
+    merged.lockMinutes = defaults.lockMinutes;
+  if (!isClipboardSeconds(merged.clipboardSeconds))
+    merged.clipboardSeconds = defaults.clipboardSeconds;
+  merged.blockedHosts = normalizeBlockedHosts([
+    ...(localSettings?.blockedHosts ?? []),
+    ...(managed?.blockedHosts ?? []),
+  ]);
   return merged;
 }
 
 /**
- * Strips managed keys from a settings patch so the UI cannot shadow a policy. blockedHosts stays
- * writable for the user's own entries, minus the managed hosts (the merge adds them back).
+ * Strips managed scalar keys from a settings patch so the UI cannot shadow a policy.
+ * blockedHosts is different: storage.local keeps the user's personal list, while the managed hosts
+ * are added back at read time. Callers must pass personal hosts, never the effective union.
  */
-export function withoutManaged(patch, managed) {
+export function withoutManaged(patch) {
   const out = { ...(patch ?? {}) };
   for (const key of MANAGED_SETTINGS_KEYS) {
-    if (!(key in out)) continue;
-    if (key !== "blockedHosts") {
-      delete out[key];
-      continue;
-    }
-    const managedHosts = new Set(
-      (managed?.blockedHosts ?? []).map(normalizeHost),
-    );
-    if (managedHosts.size && Array.isArray(out.blockedHosts)) {
-      out.blockedHosts = out.blockedHosts
-        .map(normalizeHost)
-        .filter((host) => host && !managedHosts.has(host));
-    }
+    if (key !== "blockedHosts") delete out[key];
   }
   return out;
+}
+
+/** The user's own blocked hosts: the effective list minus the policy's entries. */
+export function personalBlockedHosts(hosts, managed) {
+  const managedHosts = new Set(
+    (managed?.blockedHosts ?? []).map(normalizeHost),
+  );
+  return normalizeBlockedHosts(hosts).filter((host) => !managedHosts.has(host));
 }
 
 export const isManaged = (managed, key) =>

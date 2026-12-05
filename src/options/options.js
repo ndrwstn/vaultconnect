@@ -6,6 +6,7 @@ import { send, sameVersion } from '../ui/msg.js';
 import { watchConnection } from '../ui/connection.js';
 import { renderOrganize } from './organize.js';
 import { generatePassword, normalizeGenerator, entropyBits, DEFAULT_GENERATOR } from '../core/generator.js';
+import { personalBlockedHosts } from '../core/managed.js';
 
 const $ = (id) => document.getElementById(id);
 applyI18n();
@@ -34,6 +35,7 @@ async function refresh(passive = false) {
   const s = await send('getSettings');
   renderAccount(st, s.managed ?? {});
   $('managed-warning').hidden = !s.managedServerMismatch;
+  $('managed-error').hidden = s.managedStatus !== 'error';
   // Cards that need a login (or an unlocked vault) stay in place, greyed out, with a note why.
   setInactive($('keys-section'), st.configured ? null : t('needLogin'));
   await renderKeys(st.configured && st.unlocked, st.configured);
@@ -146,9 +148,9 @@ function renderBlocked(hosts, managedHosts = []) {
     b.textContent = '×';
     b.onclick = async () => {
       const s = await send('getSettings');
-      const next = s.blockedHosts.filter((x) => x !== h);
-      await send('setSettings', { settings: { blockedHosts: next } });
-      renderBlocked(next, s.managed?.blockedHosts ?? []);
+      const next = personalBlockedHosts(s.blockedHosts, s.managed).filter((x) => x !== h);
+      const r = await send('setSettings', { settings: { blockedHosts: next } });
+      renderBlocked(r.blockedHosts, s.managed?.blockedHosts ?? []);
     };
     li.append(b);
     return li;

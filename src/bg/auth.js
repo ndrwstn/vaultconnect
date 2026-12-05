@@ -12,7 +12,7 @@ import {
   saveTokens, setAutoLockHandler, getSettings,
 } from './store.js';
 import { IS_FIREFOX } from '../core/env.js';
-import { sameServer } from '../core/managed.js';
+import { serverAllowed } from '../core/managed.js';
 import { getManagedSettings } from './managed.js';
 import { clearAllPending } from './onpage.js';
 import { clearGrants } from './reprompt.js';
@@ -60,9 +60,23 @@ async function saveRememberToken(server, email, token, key) {
 let pendingTfa = null;
 const PENDING_TFA_MS = 5 * 60_000;
 
+/** A managed server policy must also hold for a login that was prepared earlier. */
+async function assertManagedServer(server) {
+  if (!serverAllowed(server, await getManagedSettings())) {
+    throw new Error('The server is managed by your organization');
+  }
+}
+
+/** Forget a prepared login and any half-finished two-factor step (policy changes). */
+export async function clearPendingLogin() {
+  pendingTfa = null;
+  await session.remove('pendingLogin');
+}
+
 export async function login({ server, email, password, remember, acceptKdfChange = false }) {
   email = String(email).trim().toLowerCase();
   pendingTfa = null;
+  await assertManagedServer(server);
   const prev = await getAccount();
   // This browser's device identity (not secret) survives logout: the server binds "remember this device" to it.
   const device = prev?.device ?? (await local.get('device')).device ?? {
@@ -124,6 +138,12 @@ export async function loginSecondFactor({ tfa, remember }) {
   }
   const second = secondFactor(tfa);
   if (!second) throw new Error('Invalid two-factor input');
+  try {
+    await assertManagedServer(ctx.api.base);
+  } catch (e) {
+    pendingTfa = null; // the policy changed after the first step: start over under the managed server
+    throw e;
+  }
   dlog('lock', 'sending second factor', { provider: second.provider });
   let tok;
   try {
@@ -326,10 +346,7 @@ export async function prepareLogin({ server, email }) {
   const u = new URL(String(server));
   if (!/^https?:$/.test(u.protocol)) throw new Error('Invalid server URL');
   const target = u.origin + u.pathname.replace(/\/$/, '');
-  const managed = await getManagedSettings();
-  if (managed.server && !sameServer(target, managed.server)) {
-    throw new Error('The server is managed by your organization');
-  }
+  await assertManagedServer(target);
   const e = String(email ?? '').trim();
   if (!e || e.length > 254) throw new Error('Invalid email');
   await session.set({ pendingLogin: { server: target, email: e, at: Date.now() } });

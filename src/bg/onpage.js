@@ -2,7 +2,7 @@
 // On-page features: the key in login fields and the "save login" prompt (toolbar +).
 // All decisions use sender.origin / sender.url from Chromium, never data claimed by the page.
 
-import { state, session, getSettings, patchSettings, ensureRestored } from './store.js';
+import { state, session, getSettings, getStoredSettings, patchSettings, ensureRestored } from './store.js';
 import { loginSecrets } from '../core/vault.js';
 import { entryMatches, isInsecurePage } from '../core/match.js';
 import { needsReprompt } from './reprompt.js';
@@ -200,7 +200,11 @@ export async function handlePageMessage(msg, sender) {
       return { password: generatePassword(normalizeGenerator(s.generator)) };
 
     case 'page:block':
-      if (host && !blocked) await patchSettings({ blockedHosts: [...s.blockedHosts, host].sort() });
+      if (host && !blocked) {
+        // storage.local keeps the user's personal list; policy hosts are merged in only when read.
+        const stored = await getStoredSettings();
+        await patchSettings({ blockedHosts: [...stored.blockedHosts, host].sort() });
+      }
       return { ok: true };
 
     case 'page:openPopup':

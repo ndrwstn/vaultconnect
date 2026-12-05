@@ -1193,5 +1193,8 @@
   },
   "managedServerMismatch": {
     "message": "This vault's server differs from the server set by your organization. Log out and log in again to use the managed server."
+  },
+  "managedUnavailable": {
+    "message": "Managed settings could not be read. The last values the browser provided are still in effect."
   }
 }

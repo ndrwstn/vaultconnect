@@ -7,14 +7,14 @@
 
 import { openWindow } from '../ui/windows.js';
 import { state, session, getAccount, getSettings, patchSettings, touch, doSync, ensureRestored, structure, onVaultChanged, getKeyUnlock } from './store.js';
-import { getManagedSettings, onManagedChanged } from './managed.js';
+import { getManagedSettings, managedStatus, onManagedChanged } from './managed.js';
 import { list, item, save, remove, addDefaults, secret, fill, matchesForActiveTab, activeTab } from './items.js';
 import { useGrant, issueGrant, needsReprompt, RepromptAction } from './reprompt.js';
 import { handlePageMessage, syncContentScript, pendingFor, dismissPending, pendingDraft, applyPendingUpdate, ALL_SITES, setOpenPopupHook } from './onpage.js';
 import { handlePasskeyMessage, abortFromPage, passkeyWindowHandlers, PASSKEY_NEEDS_UNLOCK } from './passkeys.js';
 import {
   login, loginSecondFactor, pendingSecondFactor, prepareLogin, pendingLogin, unlock, unlockWithKey, keyUnlockOptions, confirmIdentity,
-  keyUnlockList, keyEnrollBegin, keyEnrollFinish, keyRemove, lock, logout,
+  keyUnlockList, keyEnrollBegin, keyEnrollFinish, keyRemove, lock, logout, clearPendingLogin,
 } from './auth.js';
 import { live, startLive, connectionStatus, broadcastConnection, broadcast, updateIcon, iconInfo } from './status.js';
 import { clearClipboardHere, scheduleClipboardClear } from './clipboard.js';
@@ -22,6 +22,7 @@ import { promptUnlockOnStartup } from './startup.js';
 import { moveToFolder, toCollection, toPersonal, removeFromCollection, folderCreate, folderRename, folderDelete } from './organize.js';
 import { API_LEVEL } from '../core/version.js';
 import { sameServer } from '../core/managed.js';
+import { isClipboardSeconds, isLockMinutes } from '../core/settings.js';
 import { normalizeGenerator } from '../core/generator.js';
 import { dlog, initDebug, setDebugEnabled, getDebugLog, clearDebugLog } from './debug.js';
 
@@ -31,7 +32,14 @@ const EXT_ORIGIN = chrome.runtime.getURL('');
 onVaultChanged(() => broadcast({ type: 'vaultChanged' }));
 
 // Chrome applies policy changes at runtime: re-apply the side effects of managed settings.
-onManagedChanged(async () => {
+let lastManagedServer;
+getManagedSettings().then((m) => { lastManagedServer = m.server ?? null; }).catch(() => {});
+onManagedChanged(async (managed) => {
+  const server = managed?.server ?? null;
+  if (server !== lastManagedServer) {
+    lastManagedServer = server;
+    await clearPendingLogin(); // a login prepared before the change must not continue on the old server
+  }
   try {
     const s = await getSettings();
     await setDebugEnabled(s.debugLog);
@@ -73,8 +81,8 @@ function flashBadge(text) {
 async function setSettings({ settings: s = {} }) {
   const cur = await getSettings();
   const patch = {};
-  if (Number.isInteger(s.lockMinutes) && s.lockMinutes >= 0) patch.lockMinutes = s.lockMinutes;
-  if (Number.isInteger(s.clipboardSeconds) && s.clipboardSeconds >= 0) patch.clipboardSeconds = s.clipboardSeconds;
+  if (isLockMinutes(s.lockMinutes)) patch.lockMinutes = s.lockMinutes;
+  if (isClipboardSeconds(s.clipboardSeconds)) patch.clipboardSeconds = s.clipboardSeconds;
   if (typeof s.liveSync === 'boolean') patch.liveSync = s.liveSync;
   if ('newItemOrg' in s) patch.newItemOrg = typeof s.newItemOrg === 'string' && s.newItemOrg ? s.newItemOrg : null;
   if (Array.isArray(s.newItemCollections)) patch.newItemCollections = s.newItemCollections.filter((x) => typeof x === 'string');
@@ -107,6 +115,7 @@ async function getSettingsFull() {
     ...s,
     onPageGranted: granted,
     managed,
+    managedStatus: managedStatus(),
     managedServerMismatch: !!(managed.server && account && !sameServer(account.server, managed.server)),
   };
 }

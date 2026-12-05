@@ -15,13 +15,15 @@
       "title": "Auto-lock after minutes",
       "description": "Minutes without activity before the vault locks; 0 locks only when the browser restarts.",
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 1440
     },
     "clipboardSeconds": {
       "title": "Clear the clipboard after seconds",
       "description": "Seconds before a copied value is cleared; 0 keeps it.",
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 3600
     },
     "liveSync": {
       "title": "Live sync",

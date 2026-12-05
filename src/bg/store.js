@@ -58,18 +58,23 @@ const listeners = new Set();
 export const onVaultChanged = (fn) => listeners.add(fn);
 
 export const getAccount = async () => (await local.get('account')).account ?? null;
+/** Settings as stored locally (the user's own values, without policy overrides). */
+export const getStoredSettings = async () => ({
+  ...DEFAULT_SETTINGS,
+  ...(await local.get('settings')).settings,
+});
 export const getSettings = async () => mergeSettings(
   DEFAULT_SETTINGS,
   (await local.get('settings')).settings,
   await getManagedSettings(),
 );
 /**
- * Writes a settings patch to storage.local. Managed keys are dropped (the policy wins); blockedHosts
- * keeps the user's own entries, and the managed hosts are re-added when settings are read.
+ * Writes a settings patch to storage.local. Managed scalar keys are dropped (the policy wins).
+ * blockedHosts is the user's personal list; the policy hosts are added back when settings are read.
  */
 export async function patchSettings(patch) {
-  const clean = withoutManaged(patch, await getManagedSettings());
-  const stored = { ...DEFAULT_SETTINGS, ...(await local.get('settings')).settings, ...clean };
+  const clean = withoutManaged(patch);
+  const stored = { ...(await getStoredSettings()), ...clean };
   await local.set({ settings: stored });
   return getSettings();
 }
