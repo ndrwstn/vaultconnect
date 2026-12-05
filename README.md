@@ -133,6 +133,10 @@ The per-user manifest is owned by the user; the `3rdparty` policy is the enforce
 With `programs.librewolf.package = null` only the manifest is read: the policy is ignored. The extension never
 writes managed values, so removing the policy restores the user's own settings.
 
+If the browser cannot provide managed settings and none have ever been read, new logins are refused instead of
+falling back to an unmanaged server. A successfully read (possibly empty) policy is kept in the browser session,
+so a restarted background worker does not lose it while a later read fails.
+
 Without home-manager, use a Firefox `policies.json`:
 
 ```json

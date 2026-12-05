@@ -8,16 +8,25 @@ let instance = 0;
 after(() => { delete globalThis.chrome; });
 
 /** Load a fresh module instance with a fake chrome.storage.managed implementation. */
-async function load(get) {
+async function load(get, stored = {}) {
   const changeListeners = new Set();
+  const session = { ...stored };
   globalThis.chrome = {
     storage: {
       managed: get ? { get } : undefined,
+      session: {
+        get: async (key) => (key in session ? { [key]: session[key] } : {}),
+        set: async (values) => { Object.assign(session, values); },
+      },
       onChanged: { addListener: (fn) => changeListeners.add(fn) },
     },
   };
   const mod = await import(`../src/bg/managed.js?test=${instance++}`);
-  return { ...mod, fireChanged: () => { for (const fn of changeListeners) fn({}, 'managed'); } };
+  return {
+    ...mod,
+    session,
+    fireChanged: () => { for (const fn of changeListeners) fn({}, 'managed'); },
+  };
 }
 
 test('normalizes and caches a successful read', async () => {
@@ -94,4 +103,42 @@ test('missing managed storage is treated as no policy, not an error', async () =
   const mod = await load(null);
   assert.deepEqual(await mod.getManagedSettings(), {});
   assert.equal(mod.managedStatus(), 'unsupported');
+  assert.equal(mod.managedLoaded(), true);
+});
+
+test('a successful read is persisted to session storage', async () => {
+  const mod = await load(async () => ({ lockMinutes: 30 }));
+  await mod.getManagedSettings();
+  assert.deepEqual(mod.session.managedPolicy, { lockMinutes: 30 });
+});
+
+test('the last policy is restored from session when the browser read fails', async () => {
+  const mod = await load(
+    async () => { throw new Error('unavailable'); },
+    { managedPolicy: { lockMinutes: 30, blockedHosts: ['example.com'] } },
+  );
+  assert.deepEqual(await mod.getManagedSettings(), {
+    lockMinutes: 30,
+    blockedHosts: ['example.com'],
+  });
+  assert.equal(mod.managedStatus(), 'error');
+  assert.equal(mod.managedLoaded(), true);
+});
+
+test('a first-read failure with no cached policy stays unloaded', async () => {
+  const mod = await load(async () => { throw new Error('unavailable'); });
+  assert.deepEqual(await mod.getManagedSettings(), {});
+  assert.equal(mod.managedStatus(), 'error');
+  assert.equal(mod.managedLoaded(), false);
+});
+
+test('an empty policy is retried automatically', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let value = {};
+  const mod = await load(async () => value);
+  await mod.getManagedSettings();
+  value = { lockMinutes: 30 };
+  t.mock.timers.tick(5000);
+  assert.deepEqual(await mod.getManagedSettings(), { lockMinutes: 30 });
+  assert.equal(mod.managedLoaded(), true);
 });

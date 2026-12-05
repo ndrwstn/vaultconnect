@@ -13,7 +13,7 @@ import {
 } from './store.js';
 import { IS_FIREFOX } from '../core/env.js';
 import { serverAllowed } from '../core/managed.js';
-import { getManagedSettings } from './managed.js';
+import { getManagedSettings, managedLoaded, managedStatus } from './managed.js';
 import { clearAllPending } from './onpage.js';
 import { clearGrants } from './reprompt.js';
 import { live, startLive, updateIcon, setServerLogoutHandler } from './status.js';
@@ -62,7 +62,13 @@ const PENDING_TFA_MS = 5 * 60_000;
 
 /** A managed server policy must also hold for a login that was prepared earlier. */
 async function assertManagedServer(server) {
-  if (!serverAllowed(server, await getManagedSettings())) {
+  const managed = await getManagedSettings();
+  if (managedStatus() === 'error' && !managedLoaded()) {
+    // No policy has ever been read and the browser cannot currently supply one: fail closed for a
+    // new authentication instead of guessing that there is no managed server.
+    throw new Error('Managed settings are unavailable. Please try again.');
+  }
+  if (!serverAllowed(server, managed)) {
     throw new Error('The server is managed by your organization');
   }
 }
