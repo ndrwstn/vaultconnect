@@ -77,14 +77,33 @@ test('a read error keeps the last successful policy and reports the error', asyn
 test('a retry that discovers a policy notifies listeners', async () => {
   let value = {};
   const mod = await load(async () => value);
+  await mod.getManagedSettings(); // empty policy, initial status transition
+
   const seen = [];
   mod.onManagedChanged((settings) => seen.push(settings));
-
-  await mod.getManagedSettings(); // empty policy
   value = { lockMinutes: 30 };
   await mod.refreshManaged();
 
   assert.deepEqual(seen, [{ lockMinutes: 30 }]);
+});
+
+test('status changes notify listeners even when the policy values stay the same', async () => {
+  let fail = false;
+  const mod = await load(async () => {
+    if (fail) throw new Error('unavailable');
+    return { lockMinutes: 30 };
+  });
+  await mod.getManagedSettings();
+
+  const seen = [];
+  mod.onManagedChanged(() => seen.push(mod.managedStatus()));
+  fail = true;
+  await mod.refreshManaged();
+  assert.deepEqual(seen, ['error']);
+
+  fail = false;
+  await mod.refreshManaged();
+  assert.deepEqual(seen, ['error', 'ok']);
 });
 
 test('a storage event runs a read and notifies on change', async () => {

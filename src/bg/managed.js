@@ -111,6 +111,7 @@ function scheduleEmptyRetry() {
 }
 
 async function read() {
+  const beforeStatus = status;
   lastAttempt = Date.now();
   await hydrateSession();
   const area = managedArea();
@@ -120,7 +121,7 @@ async function read() {
     status = "unsupported";
     everLoaded = true;
     emptyFinal = true;
-    return { changed: false };
+    return { changed: status !== beforeStatus };
   }
   try {
     const raw = await withTimeout(area.get(null));
@@ -131,11 +132,11 @@ async function read() {
       emptyFinal = false;
       emptyRetries++;
       scheduleEmptyRetry();
-      return { changed: false };
+      return { changed: status !== beforeStatus };
     }
     const next = normalizeManaged(raw);
     const json = JSON.stringify(next);
-    const changed = json !== lastSuccessfulJson;
+    const valuesChanged = json !== lastSuccessfulJson;
     lastSuccessfulJson = json;
     settings = next;
     status = "ok";
@@ -152,12 +153,12 @@ async function read() {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     }
     persist();
-    return { changed };
+    return { changed: valuesChanged || status !== beforeStatus };
   } catch (e) {
     if (isMissingPolicy(e)) {
       // Firefox rejects when no native manifest/3rdparty policy exists. That is "no policy",
       // not a broken managed-storage subsystem.
-      const changed = lastSuccessfulJson !== "{}";
+      const valuesChanged = lastSuccessfulJson !== "{}";
       lastSuccessfulJson = "{}";
       settings = {};
       status = "ok";
@@ -166,11 +167,11 @@ async function read() {
       emptyRetries = 0;
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       persist();
-      return { changed };
+      return { changed: valuesChanged || status !== beforeStatus };
     }
     // Keep the last successful policy; an error must not silently turn into "no policy".
     status = "error";
-    return { changed: false };
+    return { changed: status !== beforeStatus };
   }
 }
 
