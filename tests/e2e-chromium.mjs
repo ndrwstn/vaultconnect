@@ -29,6 +29,12 @@ const srv = http.createServer((q, r) => {
   r.setHeader('content-type', 'text/html');
   const form = `<form action="/x"><input id=u name=username autocomplete=username style="width:300px;height:32px">
     <br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px"></form>`;
+  // A password field outside any form, next to a button that looks like a login button.
+  if (q.url.startsWith('/continue-outside-form')) {
+    r.end(`<!doctype html><body style="margin:40px"><input id=p type=password value="outside-pw" style="width:300px;height:32px">
+      <button id=go type=button style="height:32px">Continue</button></body>`);
+    return;
+  }
   // Attack pages (clickjacking / harvesting)
   if (q.url.startsWith('/jack-opacity')) { r.end(`<!doctype html><style>html{opacity:.02}</style><body style="margin:40px">${form}`); return; }
   if (q.url.startsWith('/jack-overlay')) {
@@ -438,11 +444,12 @@ try {
   const pg = await open(cspUrl);
   await cdp('Target.activateTarget', { targetId: pg.targetId });
   await new Promise((res) => setTimeout(res, 600));
-  const mouse = async (x, y) => {
+  const clickOn = async (s, x, y) => {
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-      await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, pg.sessionId);
+      await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, s.sessionId);
     }
   };
+  const mouse = (x, y) => clickOn(pg, x, y);
   // Username field focused: nothing until focus; key appears inside the field
   const rectOf = (id) => evalIn(pg, `(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height }; })()`);
   const noUiBefore = await evalIn(pg, `!document.querySelector('vaultconnect-ui')`);
@@ -639,6 +646,19 @@ try {
   }
   await msg(opts, 'pendingDismiss', { token: addToken });
   check('save prompt: dismiss clears the +', (await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`)) === '');
+
+  // A Continue button outside any form must not capture the password field.
+  const outsideUrl = loginUrl.replace('/login', '/continue-outside-form');
+  const outside = await open(outsideUrl);
+  await cdp('Target.activateTarget', { targetId: outside.targetId });
+  await new Promise((res) => setTimeout(res, 600));
+  const go = await evalIn(outside, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+  await clickOn(outside, go.left + 10, go.top + go.h / 2);
+  await new Promise((res) => setTimeout(res, 1000));
+  const outsideTabId = await evalIn(opts, `chrome.tabs.query({}).then(ts => ts.find(t => t.url?.startsWith(${JSON.stringify(outsideUrl)}))?.id)`);
+  const outsideBadge = await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${outsideTabId} })`);
+  check('save prompt: a Continue button outside a form does not capture', outsideBadge === '', JSON.stringify({ badge: outsideBadge, tab: outsideTabId }));
+  await cdp('Target.closeTarget', { targetId: outside.targetId });
 
   // Save prompt: changed password for an existing login -> update
   await new Promise((res) => setTimeout(res, 500));

@@ -360,13 +360,14 @@
 
   // ---------- save detection ----------
   let lastSent = { pw: null, at: 0 };
-  function captureLogin(scope) {
-    const pws = pwFields(scope).filter((p) => p.value);
+  function captureLogin(form) {
+    if (!(form instanceof HTMLFormElement)) return; // never document: only a real form may hold the login
+    const pws = pwFields(form).filter((p) => p.value);
     if (!pws.length) return;
     // Change-password forms: prefer the last field that is not the current password.
     const pw = [...pws].reverse().find((p) => (p.autocomplete || '').toLowerCase() !== 'current-password' && !/current|old/i.test(hintText(p))) ?? pws[0];
     if (lastSent.pw === pw.value && Date.now() - lastSent.at < 3000) return;
-    const inputs = [...scope.querySelectorAll('input')].filter(usable);
+    const inputs = [...form.querySelectorAll('input')].filter(usable);
     let user = null;
     for (let i = inputs.indexOf(pws[0]) - 1; i >= 0; i--) {
       const el = inputs[i];
@@ -381,12 +382,14 @@
     if (!e.isTrusted) return;
     const b = e.target.closest?.('button, input[type=submit], [role=button]');
     if (!b) return;
+    const form = b.form ?? b.closest('form');
+    if (!form) return;
     const isSubmit = b.type === 'submit' || /log ?in|sign ?in|anmeld|einlog|continue|next|weiter|submit|save|speichern|register/i.test(b.textContent ?? b.value ?? '');
-    if (isSubmit) captureLogin(b.form ?? b.closest('form') ?? document);
+    if (isSubmit) captureLogin(form);
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement && (e.target.type === 'password' || e.target.form)) {
-      captureLogin(scopeOf(e.target));
+    if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.form) {
+      captureLogin(e.target.form);
     }
   }, true);
 })();
