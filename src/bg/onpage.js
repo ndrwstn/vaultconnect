@@ -182,8 +182,10 @@ export function sweepPending() {
 
 /** Lock / logout: drop every captured login (it holds a password) and the "+" badges. */
 export function clearAllPending() {
+  // Bump the epoch at call time, not when the queued clear eventually runs: work that started before
+  // a lock must stop even if a network operation ahead of it is slow.
+  pendingEpoch++;
   return withPending(async () => {
-    pendingEpoch++;
     const all = await getPending();
     for (const tabId of Object.keys(all)) await setBadge(Number(tabId), false);
     await session.remove('pending');
@@ -204,15 +206,14 @@ export function pendingDraft(tabId, token) {
 }
 
 /** Apply a pending password change to the existing login. */
-export function applyPendingUpdate(tabId, token) {
-  return withPendingEpoch(async () => {
-    const p = await shownPendingLocked(tabId, token);
-    if (!p || p.kind !== 'update') throw new Error('Nothing to update');
-    const current = await item({ id: p.id });
-    await save({ id: p.id, item: { ...current, password: p.password } });
-    await dropPendingLocked(tabId, token);
-    return { ok: true };
-  });
+export async function applyPendingUpdate(tabId, token) {
+  const p = await withPendingEpoch(() => shownPendingLocked(tabId, token));
+  if (!p || p.kind !== 'update') throw new Error('Nothing to update');
+  // Network work stays outside the pending queue: auto-lock must not wait for Vaultwarden.
+  const current = await item({ id: p.id });
+  await save({ id: p.id, item: { ...current, password: p.password } });
+  await withPending(() => dropPendingLocked(tabId, token)).catch(() => {});
+  return { ok: true };
 }
 
 // ---------- messages from the on-page script ----------

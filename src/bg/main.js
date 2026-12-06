@@ -327,10 +327,10 @@ chrome.alarms.get('autolock').then((a) => a || chrome.alarms.create('autolock', 
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name === 'clipboard-clear') { await clearClipboardHere(); return; }
   if (a.name !== 'autolock') return;
+  // The deadline must win over pending-save cleanup: ensureRestored() locks when it has passed.
+  await ensureRestored();
   // A captured login must not outlive PENDING_TTL_MS when nobody opens the popup for that tab.
   await sweepPending();
-  // ensureRestored() locks when the deadline has passed (lockDue); no unlocked state means nothing to do.
-  await ensureRestored();
 });
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
