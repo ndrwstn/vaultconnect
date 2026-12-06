@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { argon2Sync, createHash, randomBytes } from 'node:crypto';
+import * as crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { argon2id } from '../src/core/argon2.js';
 import { makeMasterKey, checkKdf, kdfStrength, WeakKdfError, KdfType } from '../src/core/crypto.js';
 
+const { createHash, randomBytes } = crypto;
+const hasArgon2 = typeof crypto.argon2Sync === 'function';
 const VENDOR_SHA256 = 'acfe11b015852f593aaddc51116f71dc7850e4551e6b34d42c1f88cf39635f03';
 
 test('vendored hash-wasm file is the reviewed one', () => {
@@ -12,7 +14,7 @@ test('vendored hash-wasm file is the reviewed one', () => {
   assert.equal(sha, VENDOR_SHA256);
 });
 
-test('argon2id matches Node\'s reference implementation', async () => {
+test('argon2id matches Node\'s reference implementation', { skip: !hasArgon2 && 'needs a Node with crypto.argon2Sync (24.7+)' }, async () => {
   const cases = [
     { t: 2, mKiB: 16 * 1024, p: 1, len: 32 },
     { t: 3, mKiB: 64 * 1024, p: 4, len: 32 }, // Bitwarden default
@@ -22,18 +24,18 @@ test('argon2id matches Node\'s reference implementation', async () => {
   for (const c of cases) {
     const pw = randomBytes(12), salt = randomBytes(32);
     const ours = await argon2id(pw, salt, c.t, c.mKiB, c.p, c.len);
-    const ref = argon2Sync('argon2id', { message: pw, nonce: salt, passes: c.t, memory: c.mKiB, parallelism: c.p, tagLength: c.len });
+    const ref = crypto.argon2Sync('argon2id', { message: pw, nonce: salt, passes: c.t, memory: c.mKiB, parallelism: c.p, tagLength: c.len });
     assert.equal(Buffer.from(ours).toString('hex'), ref.toString('hex'), JSON.stringify(c));
   }
 });
 
-test('Bitwarden master key: Argon2id(password, SHA-256(email), ...)', async () => {
+test('Bitwarden master key: Argon2id(password, SHA-256(email), ...)', { skip: !hasArgon2 && 'needs a Node with crypto.argon2Sync (24.7+)' }, async () => {
   const email = 'user@example.com', password = 'correct horse battery staple';
   const kdf = { kdfType: KdfType.Argon2id, iterations: 3, memory: 64, parallelism: 4 };
   const t0 = performance.now();
   const mk = await makeMasterKey(password, email, kdf);
   const ms = performance.now() - t0;
-  const ref = argon2Sync('argon2id', { message: Buffer.from(password), nonce: createHash('sha256').update(email).digest(), passes: 3, memory: 64 * 1024, parallelism: 4, tagLength: 32 });
+  const ref = crypto.argon2Sync('argon2id', { message: Buffer.from(password), nonce: createHash('sha256').update(email).digest(), passes: 3, memory: 64 * 1024, parallelism: 4, tagLength: 32 });
   assert.equal(Buffer.from(mk).toString('hex'), ref.toString('hex'));
   console.log(`    argon2id 64 MiB / 3 / 4 in Node: ${Math.round(ms)} ms`);
 });
