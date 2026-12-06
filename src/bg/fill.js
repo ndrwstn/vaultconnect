@@ -78,26 +78,34 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
   const focused = active instanceof HTMLInputElement && usable(active) ? active : null;
   const focusedKind = focused ? kinds.get(focused) : null;
-  const pwFields = inputs.filter((i) => kinds.get(i) === 'password');
-  // A PIN (or code field) the user invoked VaultConnect from selects its own form: fill that form's password and
-  // code, not the first one elsewhere on the page. Without a password in that form, fill no password at all
-  // (never a different login form).
-  const focusForm = focusedKind === 'password' || focusedKind === 'extra' || focusedKind === 'otp' ? rootOf(focused) : null;
-  const candidates = focusForm ? pwFields.filter((i) => rootOf(i) === focusForm) : pwFields;
-  const pwField = focusedKind === 'password' ? focused : candidates.find((i) => i.autocomplete !== 'new-password') ?? candidates[0] ?? null;
-  const pwScope = pwField ? formOf(pwField) : null;
   // The username goes into a username field, or a plain text field when the form has none; never into a one-time
-  // code field. The focused field is preferred under the same rule ("first name" next to an email field: no).
+  // code field.
   const hasUserField = inputs.some((i) => kinds.get(i) === 'username');
   const userish = (el) => kinds.get(el) === 'username' || (kinds.get(el) === 'text' && !hasUserField);
+  // One authentication scope, decided before any credential target: the form of the field the user invoked
+  // VaultConnect from (password, PIN, code field or username). Username, password, PIN and code are all taken from
+  // that form only; a page without such a focus keeps the previous document-wide selection.
+  const focusSelectsForm = focusedKind === 'password' || focusedKind === 'extra' || focusedKind === 'otp' || focusedKind === 'username'
+    || (focusedKind === 'text' && inputs.some((i) => rootOf(i) === rootOf(focused) && kinds.get(i) === 'password'));
+  const authScope = focused && focusSelectsForm ? rootOf(focused) : null;
+  const pwFields = inputs.filter((i) => kinds.get(i) === 'password');
+  const candidates = authScope ? pwFields.filter((i) => rootOf(i) === authScope) : pwFields;
+  const pwField = focusedKind === 'password' ? focused : candidates.find((i) => i.autocomplete !== 'new-password') ?? candidates[0] ?? null;
+  const pwScope = pwField ? formOf(pwField) : null; // extra secrets need a real form
+  const fillScope = authScope ?? (pwField ? rootOf(pwField) : null);
 
+  // The focused field is preferred under the same rule ("first name" next to an email field: no).
   let userField = null;
   if (focused && focused !== pwField && userish(focused)) userField = focused;
   else if (pwField) {
-    const scope = pwScope ? inputs.filter((i) => formOf(i) === pwScope) : inputs;
+    const scope = fillScope ? inputs.filter((i) => rootOf(i) === fillScope) : inputs;
     const before = scope.slice(0, scope.indexOf(pwField));
     userField = before.findLast((i) => kinds.get(i) === 'username') ?? before.findLast((i) => kinds.get(i) === 'text') ?? null;
-  } else if (focusedKind !== 'extra') {
+  } else if (focusedKind === 'extra') {
+    userField = null; // no password in the invoked form: fill nothing
+  } else if (fillScope) {
+    userField = inputs.find((i) => rootOf(i) === fillScope && userish(i)) ?? null;
+  } else {
     userField = inputs.find((i) => kinds.get(i) === 'username') ?? null;
   }
 
@@ -105,8 +113,7 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   // so a page cannot observe a new password next to the previous login's PIN.
   const changes = new Map(); // element -> value, written before the events below
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-  const otpScope = focusForm ?? pwScope;
-  const otpFields = inputs.filter((i) => kinds.get(i) === 'otp' && (!otpScope || rootOf(i) === otpScope));
+  const otpFields = inputs.filter((i) => kinds.get(i) === 'otp' && (!fillScope || rootOf(i) === fillScope));
 
   const custom = Array.isArray(customFields) ? customFields : [];
   const customFor = (el) => {

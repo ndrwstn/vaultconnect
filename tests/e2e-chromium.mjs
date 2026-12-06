@@ -109,6 +109,15 @@ const srv = http.createServer((q, r) => {
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
+  // A code-only step in a second form without a password: its username stays in that form.
+  if (q.url.startsWith('/otp-second')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=f1><input id=u name=username style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px"></form>
+      <form id=f2><input id=u2 name=username style="width:300px;height:32px">
+        <input id=otp2 name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>`);
+    return;
+  }
   // Two forms with a PIN and a code field each: the code belongs to the form the fill was invoked from.
   if (q.url.startsWith('/two-forms-otp')) {
     r.end(`<!doctype html><body style="margin:40px">
@@ -671,6 +680,22 @@ try {
     r = await msg(opts, 'fill', { id: efileId });
     const got = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
     check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, got }));
+    await evalIn(t, `(document.getElementById('u2').focus(), document.getElementById('u2').value = '', document.getElementById('p2').value = '', document.getElementById('pin2').value = '', true)`);
+    r = await msg(opts, 'fill', { id: efileId });
+    const userGot = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
+    check('two forms: a focused username selects its form too', r.ok && userGot.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, userGot }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A code field in a password-less form keeps the username in that form.
+  {
+    const t = await open(loginUrl.replace('/login', '/otp-second'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('otp2').focus()`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const got = await evalIn(t, `[...['u','p','u2','otp2'].map((id) => document.getElementById(id).value)]`);
+    check('OTP-only form: username and code stay in the focused form', r.ok && got[0] === '' && got[2] === 'key-user' && /^\d{6}$/.test(got[3]), JSON.stringify({ r: r.data ?? r.error, got }));
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
