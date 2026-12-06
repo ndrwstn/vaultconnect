@@ -182,6 +182,8 @@ export const passkeyWindowHandlers = {
     const r = getReq(id);
     if (!r.uvRequired) return { grant: null };
     if (!(await confirmIdentity({ password, keyAnswer }))) throw new Error('That is not the key of this vault');
+    // The request may have timed out, been aborted or navigated away while the password/key was checked.
+    if (reqs.get(r.id) !== r) throw new Error('This request has ended');
     return { grant: issueUvGrant(r.id) };
   },
 
