@@ -79,13 +79,18 @@ function matchesFor(url) {
 async function getPending() { return (await session.get('pending')).pending ?? {}; }
 async function setPending(p) { await session.set({ pending: p }); }
 
-// The auto-lock sweep and a lock's clear run from different events. Serialise them so a sweep that read
-// before the lock cannot write its snapshot back after the lock cleared it.
+// Every pending-save mutation goes through this queue. A lock's clear must not be undone by an older
+// read-modify-write, and a sweep must not write a snapshot back after the lock cleared it. Work that
+// started before a lock is additionally stopped by the epoch check before it can write.
 let pendingQueue = Promise.resolve();
+let pendingEpoch = 0;
 function withPending(fn) {
   const run = pendingQueue.then(fn, fn);
   pendingQueue = run.catch(() => {});
   return run;
+}
+function withPendingEpoch(fn, epoch = pendingEpoch) {
+  return withPending(() => (epoch === pendingEpoch ? fn() : undefined));
 }
 
 async function setBadge(tabId, on) {
@@ -109,12 +114,40 @@ async function classify(p) {
   return { kind: 'add' };
 }
 
-/** Pending save for a tab (re-evaluated once the vault is unlocked). */
-export async function pendingFor(tabId) {
+async function dropPendingLocked(tabId, token) {
+  const all = await getPending();
+  if (!all[tabId] || (token && all[tabId].token !== token)) return false;
+  delete all[tabId];
+  await setPending(all);
+  await setBadge(tabId, false);
+  return true;
+}
+
+/** The pending entry shown by the popup; also enforces the TTL on every access. */
+async function shownPendingLocked(tabId, token) {
   const all = await getPending();
   const p = all[tabId];
   if (!p) return null;
-  if (Date.now() - p.at > PENDING_TTL_MS) { delete all[tabId]; await setPending(all); await setBadge(tabId, false); return null; }
+  if (Date.now() - p.at > PENDING_TTL_MS) {
+    delete all[tabId];
+    await setPending(all);
+    await setBadge(tabId, false);
+    return null;
+  }
+  if (!token || p.token !== token) throw new Error('The login on this page changed in the meantime. Open VaultConnect again to see it.');
+  return p;
+}
+
+async function pendingForLocked(tabId) {
+  const all = await getPending();
+  const p = all[tabId];
+  if (!p) return null;
+  if (Date.now() - p.at > PENDING_TTL_MS) {
+    delete all[tabId];
+    await setPending(all);
+    await setBadge(tabId, false);
+    return null;
+  }
   if (p.kind === 'unknown' && state.ring) {
     Object.assign(p, await classify(p));
     if (p.kind === 'known') { delete all[tabId]; await setPending(all); await setBadge(tabId, false); return null; }
@@ -123,63 +156,63 @@ export async function pendingFor(tabId) {
   return { kind: p.kind, host: p.host, url: p.origin, username: p.username, name: p.name ?? null, id: p.id ?? null, hasPassword: !!p.password, token: p.token };
 }
 
+/** Pending save for a tab (re-evaluated once the vault is unlocked). */
+export async function pendingFor(tabId) {
+  return (await withPendingEpoch(() => pendingForLocked(tabId))) ?? null;
+}
+
+async function sweepLocked() {
+  const all = await getPending();
+  let changed = false;
+  for (const [tabId, p] of Object.entries(all)) {
+    if (Date.now() - p.at > PENDING_TTL_MS) {
+      delete all[tabId];
+      await setBadge(Number(tabId), false);
+      changed = true;
+    }
+  }
+  if (changed) await setPending(all);
+  return changed;
+}
+
 /** Drop captured logins whose TTL has passed, even when nobody opens the popup for them. */
 export function sweepPending() {
-  return withPending(async () => {
-    const all = await getPending();
-    let changed = false;
-    for (const [tabId, p] of Object.entries(all)) {
-      if (Date.now() - p.at > PENDING_TTL_MS) {
-        delete all[tabId];
-        await setBadge(Number(tabId), false);
-        changed = true;
-      }
-    }
-    if (changed) await setPending(all);
-    return changed;
-  });
+  return withPending(sweepLocked);
 }
 
 /** Lock / logout: drop every captured login (it holds a password) and the "+" badges. */
 export function clearAllPending() {
   return withPending(async () => {
+    pendingEpoch++;
     const all = await getPending();
     for (const tabId of Object.keys(all)) await setBadge(Number(tabId), false);
     await session.remove('pending');
   });
 }
 
-/** The pending entry of a tab, only if it is the one the popup showed (same token). */
-async function shownPending(tabId, token) {
-  const p = (await getPending())[tabId];
-  if (!p) return null;
-  if (!token || p.token !== token) throw new Error('The login on this page changed in the meantime. Open VaultConnect again to see it.');
-  return p;
-}
-
-export async function dismissPending(tabId, token) {
-  const all = await getPending();
-  if (!all[tabId] || (token && all[tabId].token !== token)) return; // gone, or another entry than shown: keep it
-  delete all[tabId];
-  await setPending(all);
-  await setBadge(tabId, false);
+export function dismissPending(tabId, token) {
+  return withPendingEpoch(() => dropPendingLocked(tabId, token));
 }
 
 /** Values for the "Add login" form (includes the password: popup is a trusted extension page). */
-export async function pendingDraft(tabId, token) {
-  const p = await shownPending(tabId, token);
-  if (!p) throw new Error('Nothing to save');
-  return { name: p.host.replace(/^www\./, ''), username: p.username, password: p.password, uris: [{ uri: p.origin, match: null }] };
+export function pendingDraft(tabId, token) {
+  return withPendingEpoch(async () => {
+    const p = await shownPendingLocked(tabId, token);
+    if (!p) throw new Error('Nothing to save');
+    return { name: p.host.replace(/^www\./, ''), username: p.username, password: p.password, uris: [{ uri: p.origin, match: null }] };
+  });
 }
 
 /** Apply a pending password change to the existing login. */
-export async function applyPendingUpdate(tabId, token) {
-  const p = await shownPending(tabId, token);
-  if (!p || p.kind !== 'update') throw new Error('Nothing to update');
-  const current = await item({ id: p.id });
-  await save({ id: p.id, item: { ...current, password: p.password } });
-  await dismissPending(tabId, token);
-  return { ok: true };
+export function applyPendingUpdate(tabId, token) {
+  return withPendingEpoch(async () => {
+    const p = await shownPendingLocked(tabId, token);
+    if (!p || p.kind !== 'update') throw new Error('Nothing to update');
+    const current = await item({ id: p.id });
+    await save({ id: p.id, item: { ...current, password: p.password } });
+    await dropPendingLocked(tabId, token);
+    return { ok: true };
+  });
 }
 
 // ---------- messages from the on-page script ----------
@@ -189,6 +222,7 @@ export async function handlePageMessage(msg, sender) {
   const url = sender.url ?? '';
   const origin = sender.origin ?? new URL(url).origin;
   if (tabId == null || sender.frameId !== 0 || !/^https?:/.test(origin)) throw new Error('Unsupported frame');
+  const epoch = pendingEpoch; // work that started before a lock must not write after it
   const s = await getSettings();
   const host = hostOf(url);
   const blocked = s.blockedHosts.includes(host);
@@ -245,18 +279,21 @@ export async function handlePageMessage(msg, sender) {
       const password = typeof msg.password === 'string' ? msg.password.slice(0, 1024) : '';
       const username = typeof msg.username === 'string' ? msg.username.slice(0, 512) : null;
       if (!password) return { ok: false };
-      // token: the popup acts only on the entry it showed (a page cannot swap it before the click)
-      const p = { url, origin, host, username, password, at: Date.now(), kind: 'unknown', token: crypto.randomUUID() };
-      if (unlocked) {
-        Object.assign(p, await classify(p));
-        if (p.kind === 'known') { dlog('page', 'submitted login already saved', { host }); return { ok: true }; }
-      }
-      dlog('page', 'save offer pending', { host, kind: p.kind });
-      const all = await getPending();
-      all[tabId] = p;
-      await setPending(all);
-      await setBadge(tabId, true);
-      return { ok: true };
+      const result = await withPendingEpoch(async () => {
+        // token: the popup acts only on the entry it showed (a page cannot swap it before the click)
+        const p = { url, origin, host, username, password, at: Date.now(), kind: 'unknown', token: crypto.randomUUID() };
+        if (unlocked && state.ring) {
+          Object.assign(p, await classify(p));
+          if (p.kind === 'known') { dlog('page', 'submitted login already saved', { host }); return { ok: true }; }
+        }
+        dlog('page', 'save offer pending', { host, kind: p.kind });
+        const all = await getPending();
+        all[tabId] = p;
+        await setPending(all);
+        await setBadge(tabId, true);
+        return { ok: true };
+      }, epoch);
+      return result ?? { ok: false };
     }
     default:
       throw new Error('Unknown request');
@@ -265,15 +302,17 @@ export async function handlePageMessage(msg, sender) {
 
 // Chromium resets per-tab badges when the tab navigates, and a login submit usually navigates.
 // Re-apply the + while a save is pending for that tab.
-chrome.tabs?.onUpdated.addListener(async (tabId, info) => {
-  if (!info.status) return;
-  const p = (await getPending())[tabId];
-  if (!p) return;
-  if (Date.now() - p.at > PENDING_TTL_MS) { await sweepPending(); return; }
-  await setBadge(tabId, true);
+chrome.tabs?.onUpdated.addListener((tabId, info) => {
+  if (!info.status) return undefined;
+  return withPending(async () => {
+    const p = (await getPending())[tabId];
+    if (!p) return;
+    if (Date.now() - p.at > PENDING_TTL_MS) { await sweepLocked(); return; }
+    await setBadge(tabId, true);
+  });
 });
 
-chrome.tabs?.onRemoved.addListener(async (tabId) => {
+chrome.tabs?.onRemoved.addListener((tabId) => withPending(async () => {
   const all = await getPending();
   if (all[tabId]) { delete all[tabId]; await setPending(all); }
-});
+}));

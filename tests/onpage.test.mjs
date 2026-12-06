@@ -41,7 +41,7 @@ globalThis.chrome = {
   },
 };
 
-const { syncContentScript, sweepPending, clearAllPending } = await import('../src/bg/onpage.js');
+const { syncContentScript, sweepPending, clearAllPending, pendingFor, pendingDraft, handlePageMessage } = await import('../src/bg/onpage.js');
 const ALL = ['vaultconnect-page', 'vaultconnect-pk-page', 'vaultconnect-pk-bridge'];
 
 test('overlapping syncs register each script once', async () => {
@@ -109,4 +109,32 @@ test('a lock during a sweep cannot resurrect pending logins', async () => {
   await Promise.all([sweeping, clearing]);
   assert.deepEqual(Object.keys(sess.pending ?? {}), []);
   assert.equal(badges.get(1), '');
+});
+
+test('pendingDraft refuses an expired entry even with its token', async () => {
+  sess.pending = {
+    3: { at: Date.now() - 11 * 60_000, token: 't', host: 'a.example', origin: 'https://a.example', username: 'u', password: 'p', kind: 'add' },
+  };
+  await assert.rejects(pendingDraft(3, 't'), /Nothing to save/);
+  assert.deepEqual(Object.keys(sess.pending ?? {}), []);
+});
+
+test('a lock clears a submitted login and aborts work that started before it', async () => {
+  local.settings = { savePrompt: true };
+  sess.pending = {};
+  const sender = { tab: { id: 9 }, frameId: 0, url: 'https://a.example', origin: 'https://a.example' };
+  const submitting = handlePageMessage({ type: 'page:submit', username: 'u', password: 'p' }, sender);
+  const clearing = clearAllPending();
+  const [result] = await Promise.all([submitting, clearing]);
+  assert.equal(result.ok, false, 'the pre-lock submit must not win');
+  assert.deepEqual(Object.keys(sess.pending ?? {}), []);
+  delete local.settings;
+});
+
+test('clear wins over a concurrent pending read', async () => {
+  sess.pending = {
+    4: { at: Date.now(), token: 't', host: 'a.example', origin: 'https://a.example', username: 'u', password: 'p', kind: 'add' },
+  };
+  await Promise.all([pendingFor(4), clearAllPending()]);
+  assert.deepEqual(Object.keys(sess.pending ?? {}), []);
 });
