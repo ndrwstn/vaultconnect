@@ -14,9 +14,23 @@ const PASSWORD_HISTORY_MAX = 5;
 const dec = (s, key) => (s ? decryptString(s, key) : Promise.resolve(null));
 const enc = (v, key) => (v ? encrypt(v, key) : Promise.resolve(null));
 
+const uriChecksum = async (uri) =>
+  b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(uri))));
+
 /** Decrypt only what search and URL matching need. */
 export async function indexEntry(cipher, ring) {
   const key = await ring.cipherKey(cipher);
+  let uriFailures = 0;
+  const uris = cipher.type === CipherType.Login
+    ? (await Promise.all((cipher.login?.uris ?? []).map(async (u) => {
+        const uri = await dec(u.uri, key);
+        if (u.uriChecksum) {
+          const checksum = await dec(u.uriChecksum, key);
+          if (checksum !== await uriChecksum(uri)) { uriFailures++; return null; }
+        }
+        return { uri, match: u.match ?? null };
+      }))).filter(Boolean)
+    : [];
   return {
     id: cipher.id,
     type: cipher.type,
@@ -30,9 +44,8 @@ export async function indexEntry(cipher, ring) {
     hidePasswords: cipher.viewPassword === false,
     reprompt: cipher.reprompt ?? 0,
     name: await dec(cipher.name, key),
-    uris: cipher.type === CipherType.Login
-      ? await Promise.all((cipher.login?.uris ?? []).map(async (u) => ({ uri: await dec(u.uri, key), match: u.match ?? null })))
-      : [],
+    uris,
+    uriFailures,
     hasTotp: !!cipher.login?.totp,
     passkeys: cipher.login?.fido2Credentials?.length ?? 0,
   };
@@ -113,7 +126,7 @@ async function encryptUris(uris, key) {
     const uri = String(u.uri ?? '').trim();
     if (!uri) continue;
     // Bitwarden clients verify this checksum (encrypted base64 SHA-256 of the URI).
-    const checksum = b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(uri))));
+    const checksum = await uriChecksum(uri);
     out.push({ uri: await encrypt(uri, key), uriChecksum: await encrypt(checksum, key), match: u.match ?? null });
   }
   return out;

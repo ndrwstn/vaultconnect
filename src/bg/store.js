@@ -144,7 +144,9 @@ export async function buildIndex(sync, userKey = state.ring?.userKey, generation
   for (const c of sync.ciphers ?? []) {
     if (c.type !== CipherType.Login || c.deletedDate) continue;
     try {
-      index.push(await indexEntry(c, ring));
+      const entry = await indexEntry(c, ring);
+      failures += entry.uriFailures;
+      index.push(entry);
       ciphers.set(c.id, c);
     } catch {
       failures++;
