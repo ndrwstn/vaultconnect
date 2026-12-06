@@ -146,6 +146,9 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
     const f = customFor(el);
     if (f?.value) wanted.set(el, f.value);
   }
+  // Every recognized extra field is tracked, whether or not this fill writes a value: a PIN the user types by hand
+  // must not become the saved password when the page hides its password input later.
+  for (const el of extraFields) knownExtras.add(el);
   // What this extension wrote is remembered per field (in its isolated world, not the page). On the next fill of
   // another login, a field still holding our value is cleared even if it has since been hidden, disabled, renamed
   // or reclassified; a value the user changed in between is theirs and stops being tracked. Cleanup follows the

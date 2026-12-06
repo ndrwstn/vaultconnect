@@ -667,7 +667,7 @@ try {
 
     // Dynamic forms hide the password between steps: cleanup still follows the authentication scope.
     r = await msg(opts, 'fill', { id: efileId });
-    await evalIn(t, `(document.getElementById('p').style.display = 'none', true)`);
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').focus(), true)`);
     r = await msg(opts, 'fill', { id: keyItemId });
     ev = await vals();
     check('extra field: the stale PIN is cleared even when the password field is hidden', r.ok && ev[2] === '', JSON.stringify(ev));
@@ -713,6 +713,23 @@ try {
     await new Promise((res) => setTimeout(res, 1200));
     r = await msg(opts, 'pending');
     check('dynamic form: a filled PIN is not offered as the saved password', r.ok && r.data === null, JSON.stringify(r.data ?? r.error));
+    if (r.data?.token) await msg(opts, 'pendingDismiss', { token: r.data.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // Recognized but not autofilled PIN, typed by hand, with the password hidden: not offered for saving.
+  {
+    const t = await open(loginUrl.replace('/login', '/efile'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    r = await msg(opts, 'fill', { id: keyItemId }); // no custom field for this PIN
+    const pinEmpty = await evalIn(t, `document.getElementById('pin').value`);
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').value = '1234', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 1200));
+    r = await msg(opts, 'pending');
+    check('dynamic form: a manually typed PIN is not offered as the saved password', pinEmpty === '' && r.ok && r.data === null, JSON.stringify({ pinEmpty, pending: r.data ?? r.error }));
     if (r.data?.token) await msg(opts, 'pendingDismiss', { token: r.data.token });
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }

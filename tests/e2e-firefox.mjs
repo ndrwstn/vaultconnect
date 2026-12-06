@@ -287,12 +287,28 @@ try {
     await bidi('browsingContext.activate', { context: t });
     await sleep(300);
     await msg('fill', { id: efileId });
-    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').value = '1234', true)`);
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').focus(), document.getElementById('pin').value = '1234', true)`);
     const rc = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
     await click(t, rc.left + 20, rc.top + rc.h / 2);
     await sleep(1200);
     r = await msg('pending');
     check('dynamic form: a filled PIN is not offered as the saved password', r.ok && r.data === null, JSON.stringify(r.data ?? r.error));
+    if (r.data?.token) await msg('pendingDismiss', { token: r.data.token });
+    await bidi('browsingContext.close', { context: t });
+  }
+  // Recognized but not autofilled PIN, typed by hand, with the password hidden: not offered for saving.
+  {
+    const t = await newTab(`${base}/efile`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(300);
+    r = await msg('fill', { id: itemId }); // no custom field for this PIN
+    const pinEmpty = await evalIn(t, `document.getElementById('pin').value`);
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').value = '1234', true)`);
+    const rc = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    await click(t, rc.left + 20, rc.top + rc.h / 2);
+    await sleep(1200);
+    r = await msg('pending');
+    check('dynamic form: a manually typed PIN is not offered as the saved password', pinEmpty === '' && r.ok && r.data === null, JSON.stringify({ pinEmpty, pending: r.data ?? r.error }));
     if (r.data?.token) await msg('pendingDismiss', { token: r.data.token });
     await bidi('browsingContext.close', { context: t });
   }
