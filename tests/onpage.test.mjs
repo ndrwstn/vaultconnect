@@ -12,9 +12,19 @@ const store = (mem) => ({
 });
 const tick = () => new Promise((r) => setTimeout(r, 1));
 const registered = new Map();
+const badges = new Map();
+let badgeGate = null, badgeHeld = false, badgeStarted = null;
 let granted = true;
 globalThis.chrome = {
   storage: { local: store(local), session: { ...store(sess), setAccessLevel: async () => {} } },
+  action: {
+    setBadgeText: async ({ tabId, text }) => {
+      if (badgeGate && tabId === 1 && !badgeHeld) { badgeHeld = true; badgeStarted?.(); await badgeGate; }
+      badges.set(tabId, text);
+    },
+    setBadgeBackgroundColor: async () => {},
+    setBadgeTextColor: async () => {},
+  },
   permissions: { contains: async () => { await tick(); return granted; } },
   scripting: {
     getRegisteredContentScripts: async ({ ids }) => { await tick(); return ids.filter((id) => registered.has(id)).map((id) => registered.get(id)); },
@@ -31,7 +41,7 @@ globalThis.chrome = {
   },
 };
 
-const { syncContentScript } = await import('../src/bg/onpage.js');
+const { syncContentScript, sweepPending, clearAllPending } = await import('../src/bg/onpage.js');
 const ALL = ['vaultconnect-page', 'vaultconnect-pk-page', 'vaultconnect-pk-bridge'];
 
 test('overlapping syncs register each script once', async () => {
@@ -65,4 +75,38 @@ test('a failed sync does not block the following ones', async () => {
   granted = false;
   assert.equal((await syncContentScript()).active, false);
   assert.equal(registered.size, 0);
+});
+
+test('expired pending logins are dropped without a popup read', async () => {
+  sess.pending = {
+    1: { at: Date.now() - 11 * 60_000, password: 'old', host: 'old.example' },
+    2: { at: Date.now(), password: 'new', host: 'new.example' },
+  };
+  assert.equal(await sweepPending(), true);
+  assert.deepEqual(Object.keys(sess.pending), ['2']);
+  assert.equal(badges.get(1), '');
+  assert.equal(await sweepPending(), false);
+  assert.deepEqual(Object.keys(sess.pending), ['2']);
+});
+
+test('a lock during a sweep cannot resurrect pending logins', async () => {
+  sess.pending = {
+    1: { at: Date.now() - 11 * 60_000, password: 'old', host: 'old.example' },
+    2: { at: Date.now(), password: 'new', host: 'new.example' },
+  };
+  let release, started;
+  badgeGate = new Promise((r) => { release = r; });
+  badgeHeld = false;
+  const startedP = new Promise((r) => { started = r; });
+  badgeStarted = started;
+  const sweeping = sweepPending();
+  await startedP;
+  const clearing = clearAllPending();
+  await tick();
+  release();
+  badgeGate = null;
+  badgeStarted = null;
+  await Promise.all([sweeping, clearing]);
+  assert.deepEqual(Object.keys(sess.pending ?? {}), []);
+  assert.equal(badges.get(1), '');
 });

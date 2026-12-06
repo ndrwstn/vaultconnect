@@ -79,6 +79,15 @@ function matchesFor(url) {
 async function getPending() { return (await session.get('pending')).pending ?? {}; }
 async function setPending(p) { await session.set({ pending: p }); }
 
+// The auto-lock sweep and a lock's clear run from different events. Serialise them so a sweep that read
+// before the lock cannot write its snapshot back after the lock cleared it.
+let pendingQueue = Promise.resolve();
+function withPending(fn) {
+  const run = pendingQueue.then(fn, fn);
+  pendingQueue = run.catch(() => {});
+  return run;
+}
+
 async function setBadge(tabId, on) {
   await chrome.action.setBadgeText({ tabId, text: on ? '+' : '' }).catch(() => {});
   if (on) {
@@ -114,11 +123,30 @@ export async function pendingFor(tabId) {
   return { kind: p.kind, host: p.host, url: p.origin, username: p.username, name: p.name ?? null, id: p.id ?? null, hasPassword: !!p.password, token: p.token };
 }
 
+/** Drop captured logins whose TTL has passed, even when nobody opens the popup for them. */
+export function sweepPending() {
+  return withPending(async () => {
+    const all = await getPending();
+    let changed = false;
+    for (const [tabId, p] of Object.entries(all)) {
+      if (Date.now() - p.at > PENDING_TTL_MS) {
+        delete all[tabId];
+        await setBadge(Number(tabId), false);
+        changed = true;
+      }
+    }
+    if (changed) await setPending(all);
+    return changed;
+  });
+}
+
 /** Lock / logout: drop every captured login (it holds a password) and the "+" badges. */
-export async function clearAllPending() {
-  const all = await getPending();
-  for (const tabId of Object.keys(all)) await setBadge(Number(tabId), false);
-  await session.remove('pending');
+export function clearAllPending() {
+  return withPending(async () => {
+    const all = await getPending();
+    for (const tabId of Object.keys(all)) await setBadge(Number(tabId), false);
+    await session.remove('pending');
+  });
 }
 
 /** The pending entry of a tab, only if it is the one the popup showed (same token). */
@@ -240,7 +268,9 @@ export async function handlePageMessage(msg, sender) {
 chrome.tabs?.onUpdated.addListener(async (tabId, info) => {
   if (!info.status) return;
   const p = (await getPending())[tabId];
-  if (p && Date.now() - p.at < PENDING_TTL_MS) await setBadge(tabId, true);
+  if (!p) return;
+  if (Date.now() - p.at > PENDING_TTL_MS) { await sweepPending(); return; }
+  await setBadge(tabId, true);
 });
 
 chrome.tabs?.onRemoved.addListener(async (tabId) => {
