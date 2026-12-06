@@ -6,11 +6,13 @@ import { t, applyI18n } from '../ui/i18n.js';
 import { send } from '../ui/msg.js';
 import { bindForm, takePassword } from '../ui/form.js';
 import { askReprompt } from '../ui/reprompt.js';
+import { keyAnswer, keyErrorText } from '../ui/hwkey.js';
 
 const $ = (id) => document.getElementById(id);
 applyI18n();
 const req = new URLSearchParams(location.search).get('req');
 let info = null;
+let uvGrant = null; // one-time passkey user-verification grant
 
 function el(tag, props = {}, ...children) {
   const e = Object.assign(document.createElement(tag), props);
@@ -25,7 +27,7 @@ function choice(value, title, sub, checked) {
 }
 
 function ended() {
-  for (const id of ['unlock', 'choose', 'fallback', 'ok']) $(id).hidden = true;
+  for (const id of ['unlock', 'uv', 'choose', 'fallback', 'ok']) $(id).hidden = true;
   $('cancel').textContent = t('close');
   $('err').className = 'muted';
   $('err').textContent = t('pkGone');
@@ -39,7 +41,8 @@ let armTimer = null;
 function disarm() { clearTimeout(armTimer); $('ok').disabled = true; }
 function arm() {
   disarm();
-  if (document.visibilityState === 'visible' && info && !info.locked) armTimer = setTimeout(() => { $('ok').disabled = false; }, ARM_MS);
+  if (document.visibilityState === 'visible' && info && !info.locked && !(info.uvRequired && !uvGrant))
+    armTimer = setTimeout(() => { $('ok').disabled = false; }, ARM_MS);
 }
 addEventListener('focus', arm);
 addEventListener('blur', disarm);
@@ -52,14 +55,21 @@ async function load() {
   $('site').textContent = info.host;
   document.title = `VaultConnect – ${info.host}`;
   $('who').textContent = create && info.user?.name ? t('pkAs', info.user.name) : '';
+  const needsUv = !!info.uvRequired && !uvGrant;
   $('unlock').hidden = !info.locked;
-  $('choose').hidden = !!info.locked;
-  $('ok').hidden = !!info.locked;
+  $('uv').hidden = !!info.locked || !needsUv;
+  $('choose').hidden = !!info.locked || needsUv;
+  $('ok').hidden = !!info.locked || needsUv;
   if (info.locked) {
     // Firefox unlocks only in the unlock window (a normal window, see popup.js): the button opens it.
     $('pw').hidden = IS_FIREFOX;
     $('pw').required = !IS_FIREFOX;
     if (!IS_FIREFOX) $('pw').focus();
+    return;
+  }
+  if (needsUv) {
+    $('uv-key').hidden = !((await send('keyUnlockOptions').catch(() => [])) ?? []).length;
+    $('uv-pw').focus();
     return;
   }
 
@@ -85,6 +95,25 @@ async function load() {
   $('cancel').focus();
   arm();
 }
+
+bindForm($('uv'), async () => {
+  $('err').textContent = '';
+  try {
+    const r = await send('pkUvConfirm', { req, password: takePassword($('uv-pw')) });
+    uvGrant = r.grant;
+    await load();
+  } catch (e) { $('err').textContent = e.message; $('uv-pw').focus(); }
+});
+
+$('uv-key').onclick = async () => {
+  $('err').textContent = '';
+  try {
+    const answer = await keyAnswer((s) => { $('err').textContent = s; }, 'confirm');
+    const r = await send('pkUvConfirm', { req, keyAnswer: answer });
+    uvGrant = r.grant;
+    await load();
+  } catch (e) { $('err').textContent = keyErrorText(e); $('uv-pw').focus(); }
+};
 
 bindForm($('unlock'), async () => {
   $('err').textContent = '';
@@ -117,7 +146,7 @@ $('choose').onsubmit = async (ev) => {
   $('ok').disabled = true;
   try {
     const pick = new FormData($('choose')).get('pick');
-    if (info.kind === 'create') await send('pkCreate', { req, target: info.existing ? 'existing' : pick });
+    if (info.kind === 'create') await send('pkCreate', { req, target: info.existing ? 'existing' : pick, uvGrant });
     else {
       const [cipherId, index] = String(pick).split(':');
       // The item asks for the master password again: confirm first (one confirmation for this sign-in).
@@ -127,10 +156,11 @@ $('choose').onsubmit = async (ev) => {
         grant = await askReprompt({ id: cipherId, name: pk.name }, 'passkey');
         if (!grant) { $('ok').disabled = false; return; }
       }
-      await send('pkGet', { req, cipherId, index: Number(index), grant });
+      await send('pkGet', { req, cipherId, index: Number(index), grant, uvGrant });
     }
     closeSelf();
   } catch (e) {
+    if (e.message === 'Confirm your identity first') { uvGrant = null; await load(); return; }
     $('err').textContent = e.message;
     $('ok').disabled = false;
   }

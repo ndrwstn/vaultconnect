@@ -587,6 +587,9 @@
   "pkLocked": {
     "message": "Unlock VaultConnect to continue."
   },
+  "pkUvText": {
+    "message": "This site requires user verification. Enter your master password to confirm."
+  },
   "pkGone": {
     "message": "This request has ended. You can close this window."
   },

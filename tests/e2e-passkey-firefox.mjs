@@ -118,7 +118,7 @@ try {
   check('create: clientDataJSON origin/challenge', cd1.type === 'webauthn.create' && cd1.origin === ORIGIN && cd1.challenge === ch1);
   check('create: instanceof PublicKeyCredential', cred.isPKC);
   const ad = cborDecode(Buffer.from(cred.attestationObject, 'base64')).value.get('authData');
-  check('create: rpIdHash + flags', ad.subarray(0, 32).equals(createHash('sha256').update('localhost').digest()) && ad[32] === 0x5d);
+  check('create: rpIdHash + flags (no UV for preferred)', ad.subarray(0, 32).equals(createHash('sha256').update('localhost').digest()) && ad[32] === 0x59);
   const pub = createPublicKey({ key: Buffer.from(cred.publicKey, 'base64'), format: 'der', type: 'spki' });
   const stored = (await findTestItems()).find((x) => x.name === RP_NAME);
   check('vault: passkey stored', stored?.passkeys?.[0]?.rpId === 'localhost' && stored.passkeys[0].userName === 'bob@example.test');

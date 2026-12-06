@@ -151,7 +151,7 @@ try {
   check('create: attestation "none"', att.get('fmt') === 'none' && att.get('attStmt').size === 0);
   const ad = att.get('authData');
   check('create: rpIdHash = sha256("localhost")', ad.subarray(0, 32).equals(createHash('sha256').update('localhost').digest()));
-  check('create: flags UP UV BE BS AT', ad[32] === 0x5d, `0x${ad[32].toString(16)}`);
+  check('create: flags UP BE BS AT (no UV for preferred)', ad[32] === 0x59, `0x${ad[32].toString(16)}`);
   const idLen = ad.readUInt16BE(53);
   const credIdBytes = ad.subarray(55, 55 + idLen);
   check('create: credential id in authData = id = rawId', b64u(credIdBytes) === cred.id && Buffer.from(cred.rawId, 'base64').equals(credIdBytes));
@@ -190,8 +190,8 @@ try {
   const cd2 = JSON.parse(a.clientDataJSON);
   check('get: clientDataJSON', cd2.type === 'webauthn.get' && cd2.challenge === ch2 && cd2.origin === ORIGIN);
   const ad2 = Buffer.from(a.authenticatorData, 'base64');
-  check('get: authData rpIdHash, flags UP UV BE BS, counter 0', ad2.subarray(0, 32).equals(createHash('sha256').update('localhost').digest())
-    && ad2[32] === 0x1d && ad2.readUInt32BE(33) === 0 && ad2.length === 37);
+  check('get: authData rpIdHash, flags UP BE BS (no UV for preferred), counter 0', ad2.subarray(0, 32).equals(createHash('sha256').update('localhost').digest())
+    && ad2[32] === 0x19 && ad2.readUInt32BE(33) === 0 && ad2.length === 37);
   const signed = Buffer.concat([ad2, createHash('sha256').update(a.clientDataJSON).digest()]);
   check('get: signature verifies with the registered public key', verify('sha256', signed, pub, Buffer.from(a.signature, 'base64')));
   check('get: userHandle = user.id', a.userHandle && b64u(Buffer.from(a.userHandle, 'base64')) === USER_ID);
@@ -339,6 +339,52 @@ try {
   await start(rp, `navigator.credentials.get({ publicKey: { challenge: ${bytesJs(challenge())}, rpId: 'localhost', allowCredentials: [{ type: 'public-key', id: ${bytesJs(cred.id)} }] } })`);
   await sleep(1500);
   check('removed passkey: VaultConnect no longer offers it (no window)', (await windowCount()) === 0);
+
+  // ---- userVerification: required: a fresh master-password check before create and get ----
+  const uvRpName = `${RP_NAME} UV`;
+  const uvCall = (ch, extra = '') => createCall(ch, extra)
+    .replace(JSON.stringify(RP_NAME), JSON.stringify(uvRpName))
+    .replace("userVerification: 'preferred'", "userVerification: 'required'");
+  const ch4 = challenge();
+  await start(rp, uvCall(ch4));
+  win = await passkeyWindow();
+  check('uv required create: window asks for the master password', !!win && await evalIn(win,
+    `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
+  if (win) {
+    await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
+    await cdp('Target.activateTarget', { targetId: win.targetId }).catch(() => {});
+    await cdp('Page.bringToFront', {}, win.sessionId).catch(() => {});
+    await cdp('Emulation.setFocusEmulationEnabled', { enabled: true }, win.sessionId).catch(() => {});
+    await evalIn(win, `(window.dispatchEvent(new Event('focus')), true)`).catch(() => {});
+    await waitFor(win, `!document.getElementById('choose').hidden`, 5000);
+    await waitFor(win, `!document.getElementById('ok').disabled`, 5000);
+    await evalIn(win, `document.getElementById('ok').click()`);
+  }
+  const c4 = await outcome(rp, 20000);
+  check('uv required create: page receives a credential', !!c4?.ok, c4?.err ?? '');
+  const ad4 = c4?.ok && cborDecode(Buffer.from(c4.ok.attestationObject, 'base64')).value.get('authData');
+  check('uv required create: UV flag set', ad4?.[32] === 0x5d, ad4 ? `0x${ad4[32].toString(16)}` : 'no authData');
+  if (c4?.ok) {
+    await start(rp, `navigator.credentials.get({ publicKey: { challenge: ${bytesJs(challenge())}, rpId: 'localhost', userVerification: 'required',
+      allowCredentials: [{ type: 'public-key', id: ${bytesJs(c4.ok.id)} }] } })`);
+    win = await passkeyWindow();
+    check('uv required get: window asks for the master password', !!win && await evalIn(win,
+      `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
+    if (win) {
+      await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
+      await cdp('Target.activateTarget', { targetId: win.targetId }).catch(() => {});
+      await cdp('Page.bringToFront', {}, win.sessionId).catch(() => {});
+      await cdp('Emulation.setFocusEmulationEnabled', { enabled: true }, win.sessionId).catch(() => {});
+      await evalIn(win, `(window.dispatchEvent(new Event('focus')), true)`).catch(() => {});
+      await waitFor(win, `!document.getElementById('choose').hidden`, 5000);
+      await waitFor(win, `!document.getElementById('ok').disabled`, 5000);
+      await evalIn(win, `document.getElementById('ok').click()`);
+    }
+    const g7 = await outcome(rp, 20000);
+    check('uv required get: page receives an assertion', !!g7?.ok, g7?.err ?? '');
+    const ad7 = g7?.ok && Buffer.from(g7.ok.authenticatorData, 'base64');
+    check('uv required get: UV flag set', ad7?.[32] === 0x1d, ad7 ? `0x${ad7[32].toString(16)}` : 'no authData');
+  }
 
   // ---- debug log: requests recorded, no key material or challenges ----
   const log = JSON.stringify((await msg('debugLog')).data);

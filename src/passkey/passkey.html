@@ -20,6 +20,14 @@
     <p><button class="primary" data-i18n="unlock"></button></p>
   </form>
 
+  <form id="uv" hidden>
+    <p class="muted" data-i18n="pkUvText"></p>
+    <label class="sr" for="uv-pw" data-i18n="masterPassword"></label>
+    <input id="uv-pw" type="password" autocomplete="current-password" required data-i18n-placeholder="masterPassword">
+    <p><button class="primary" data-i18n="repromptConfirm"></button>
+      <button type="button" id="uv-key" data-i18n="unlockWithKey" hidden></button></p>
+  </form>
+
   <form id="choose" hidden>
     <div id="list" role="radiogroup"></div>
     <p id="note" class="muted" hidden></p>

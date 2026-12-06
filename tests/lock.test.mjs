@@ -105,3 +105,15 @@ test('the auto-lock alarm is created only when missing', async () => {
   assert.doesNotMatch(main, /^chrome\.alarms\.create\('autolock'/m);
   assert.match(main, /chrome\.alarms\.get\('autolock'\)\.then\(\(a\) => a \|\| chrome\.alarms\.create\('autolock'/);
 });
+
+const { issueUvGrant, useUvGrant, clearGrants } = await import('../src/bg/reprompt.js');
+
+test('passkey UV grants are for one request, used once, and cleared by a lock', () => {
+  assert.throws(() => useUvGrant('req-2', issueUvGrant('req-1')), /Confirm your identity first/);
+  const grant = issueUvGrant('req-1');
+  useUvGrant('req-1', grant);
+  assert.throws(() => useUvGrant('req-1', grant), /Confirm your identity first/);
+  const pending = issueUvGrant('req-1');
+  clearGrants();
+  assert.throws(() => useUvGrant('req-1', pending), /Confirm your identity first/);
+});

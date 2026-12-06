@@ -16,6 +16,7 @@ export const RepromptAction = Object.freeze({ View: 'view', Copy: 'copy', Fill: 
 const GRANT_MS = 60_000;
 
 const grants = new Map(); // token -> { id, action, until }
+const uvGrants = new Map(); // token -> { id, until } (passkey user verification)
 
 export const needsReprompt = (id) => (state.index.find((e) => e.id === id)?.reprompt ?? 0) !== 0;
 
@@ -25,6 +26,20 @@ export function issueGrant(id, action) {
   const token = crypto.randomUUID();
   grants.set(token, { id, action, until: Date.now() + GRANT_MS });
   return token;
+}
+
+/** After a fresh master-password / security-key check for a UV-required passkey request. */
+export function issueUvGrant(id) {
+  const token = crypto.randomUUID();
+  uvGrants.set(token, { id, until: Date.now() + GRANT_MS });
+  return token;
+}
+
+/** Throws unless the grant is for this passkey request, unused and still valid. */
+export function useUvGrant(id, grant) {
+  const g = typeof grant === 'string' ? uvGrants.get(grant) : null;
+  if (g) uvGrants.delete(grant);
+  if (!g || g.id !== id || g.until < Date.now()) throw new Error('Confirm your identity first');
 }
 
 /** Throws REPROMPT_REQUIRED unless the item needs no confirmation or `grant` fits; a fitting grant is used up. */
@@ -38,4 +53,4 @@ export function useGrant(id, action, grant) {
   }
 }
 
-export function clearGrants() { grants.clear(); }
+export function clearGrants() { grants.clear(); uvGrants.clear(); }
