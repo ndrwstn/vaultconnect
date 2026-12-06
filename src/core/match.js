@@ -23,7 +23,10 @@ export function sameSite(savedHost, pageHost) {
   const saved = normHost(savedHost), page = normHost(pageHost);
   if (saved === page) return true;
   if (isIp(saved) || isIp(page)) return false;
-  const base = saved.replace(/^www\./, '');
+  const stripped = saved.replace(/^www\./, '');
+  // Only ignore a leading "www." when it does not cross a public-suffix boundary. For example,
+  // www.github.io is registrable while github.io is a public suffix; stripping would lose that boundary.
+  const base = stripped !== saved && registrableDomain(stripped) === registrableDomain(saved) ? stripped : saved;
   if (page === base) return !suffixLike(base);
   if (suffixLike(base) || !page.endsWith(`.${base}`)) return false;
   return registrableDomain(base) === registrableDomain(page);

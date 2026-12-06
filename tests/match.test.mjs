@@ -28,6 +28,11 @@ test('public-suffix rules also cover less common shared suffixes', () => {
   assert.ok(!sameSite('amazonaws.com', 'x.execute-api.us-east-1.amazonaws.com'));
   assert.ok(sameSite('amazonaws.com', 'foo.amazonaws.com'));
   assert.ok(!sameSite('nom.br', 'foo.nom.br'));
+  assert.ok(sameSite('www.github.io', 'x.www.github.io'));
+  assert.ok(sameSite('www.ck', 'x.www.ck'));
+  assert.ok(sameSite('www.foo.ck', 'x.www.foo.ck'));
+  assert.ok(sameSite('www.example.com', 'example.com'));
+  assert.ok(sameSite('www.example.com', 'login.example.com'));
 });
 
 test('app URIs never match web pages', () => {
