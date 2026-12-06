@@ -112,6 +112,6 @@ tests).
 
 ## Before committing
 
-- Unit tests: `node --test tests/` (every source file must parse, `tests/modules.test.mjs`).
+- Unit tests: `node --test` (every source file must parse, `tests/modules.test.mjs`).
 - End-to-end: `node tests/run-e2e.mjs` (throwaway Vaultwarden in Docker, both browsers, about 100 s).
 - Commit only with zero failures; one logical step per commit.

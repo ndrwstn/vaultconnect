@@ -10,7 +10,7 @@
   },
   "type": "module",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test",
     "smoke": "node tests/smoke-server.mjs",
     "e2e": "node tests/e2e-chromium.mjs",
     "e2e:firefox": "node tests/e2e-firefox.mjs",

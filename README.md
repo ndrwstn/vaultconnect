@@ -504,7 +504,7 @@ Python standard library.
 <summary><b>Tests</b></summary>
 
 ```
-node --test tests/                       # unit tests, no server needed
+node --test                              # unit tests, no server needed
 ```
 
 The end-to-end tests drive real browsers (Chromium and Firefox, headless) against a Vaultwarden server:
