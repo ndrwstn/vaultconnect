@@ -77,7 +77,9 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   const knownExtras = globalThis.__vaultconnectExtraFields instanceof Set ? globalThis.__vaultconnectExtraFields : new Set();
   const trackedExtra = (el) => el.isConnected && (prevFilled.has(el) || knownExtras.has(el));
 
-  const kinds = new Map(inputs.map((i) => [i, classify(i)]));
+  // Tracked extra fields classify as extra everywhere: a PIN must not become the password just because the
+  // page hid the password input and the user focused the PIN.
+  const kinds = new Map(inputs.map((i) => [i, trackedExtra(i) ? 'extra' : classify(i)]));
   // The focused input, also inside open shadow roots (there document.activeElement is the host element).
   let active = document.activeElement;
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
@@ -89,7 +91,7 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   const focusSelectsForm = focusedKind === 'password' || focusedKind === 'extra' || focusedKind === 'otp' || focusedKind === 'username'
     || (focusedKind === 'text' && inputs.some((i) => rootOf(i) === rootOf(focused) && kinds.get(i) === 'password'));
   const authScope = focused && focusSelectsForm ? rootOf(focused) : null;
-  const pwFields = inputs.filter((i) => kinds.get(i) === 'password' && !trackedExtra(i));
+  const pwFields = inputs.filter((i) => kinds.get(i) === 'password');
   const candidates = authScope ? pwFields.filter((i) => rootOf(i) === authScope) : pwFields;
   const pwField = focusedKind === 'password' ? focused : candidates.find((i) => i.autocomplete !== 'new-password') ?? candidates[0] ?? null;
   const pwScope = pwField ? formOf(pwField) : null; // extra secrets need a real form

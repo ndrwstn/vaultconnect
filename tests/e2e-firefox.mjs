@@ -281,6 +281,21 @@ try {
     check('extra field: no matching custom field, the PIN stays empty', r.ok && ev[0] === 'ff-user' && ev[1] === 'ff-pw-2' && ev[2] === '', JSON.stringify({ r: r.data ?? r.error, ev }));
     await bidi('browsingContext.close', { context: t });
   }
+  // Dynamic form with the password hidden: the PIN this extension filled is not offered for saving.
+  {
+    const t = await newTab(`${base}/efile`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(300);
+    await msg('fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').value = '1234', true)`);
+    const rc = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    await click(t, rc.left + 20, rc.top + rc.h / 2);
+    await sleep(1200);
+    r = await msg('pending');
+    check('dynamic form: a filled PIN is not offered as the saved password', r.ok && r.data === null, JSON.stringify(r.data ?? r.error));
+    if (r.data?.token) await msg('pendingDismiss', { token: r.data.token });
+    await bidi('browsingContext.close', { context: t });
+  }
   {
     const t = await newTab(`${base}/two-forms`);
     await bidi('browsingContext.activate', { context: t });

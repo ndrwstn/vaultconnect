@@ -78,8 +78,12 @@
   const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore');
   const scopeOf = (el) => el.form ?? el.closest('form') ?? el.getRootNode?.() ?? document; // shadow root, not just the document
   const otpish = (el) => (el.autocomplete || '').toLowerCase().split(/\s+/).includes('one-time-code') || OTP_WORDS.test(hintText(el));
+  // Fields the injected fill marked as extra secrets in this document (same isolated world). They are never a
+  // password here either: a dynamic form that hides its password must not turn a filled PIN into the saved one.
+  const isTrackedExtra = (el) => globalThis.__vaultconnectExtraFields instanceof Set
+    && globalThis.__vaultconnectExtraFields.has(el) && el.isConnected;
   const primaryPassword = (el) => [...scopeOf(el).querySelectorAll('input[type=password]')]
-    .some((o) => o !== el && usable(o) && visible(o) && !pinHint(o) && !newHint(o) && !otpish(o));
+    .some((o) => o !== el && usable(o) && visible(o) && !isTrackedExtra(o) && !pinHint(o) && !newHint(o) && !otpish(o));
   /** 'otp' | 'password' | 'extra' | 'username' | 'text' | null (not a field VaultConnect fills). */
   const classify = (el) => {
     const type = (el.getAttribute('type') ?? '').toLowerCase();
@@ -89,7 +93,7 @@
     const maxLen = el.maxLength > 0 ? el.maxLength : 0;
     if (ac.includes('one-time-code') || OTP_WORDS.test(words)) return 'otp';
     if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
-    if (type === 'password') return pinHint(el) && !newHint(el) && primaryPassword(el) ? 'extra' : 'password';
+    if (type === 'password') return isTrackedExtra(el) || (pinHint(el) && !newHint(el) && primaryPassword(el)) ? 'extra' : 'password';
     if (!['text', 'email', 'tel', ''].includes(type)) return null;
     // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
     if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';

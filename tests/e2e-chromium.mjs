@@ -701,6 +701,22 @@ try {
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
+  // Dynamic form with the password hidden: the PIN this extension filled is not offered for saving.
+  {
+    const t = await open(loginUrl.replace('/login', '/efile'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    r = await msg(opts, 'fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').value = '1234', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 1200));
+    r = await msg(opts, 'pending');
+    check('dynamic form: a filled PIN is not offered as the saved password', r.ok && r.data === null, JSON.stringify(r.data ?? r.error));
+    if (r.data?.token) await msg(opts, 'pendingDismiss', { token: r.data.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
   // Invoked from the PIN in the second of two forms: that form is filled, not the first one.
   {
     const t = await open(loginUrl.replace('/login', '/two-forms'));
