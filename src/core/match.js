@@ -1,26 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // URI matching compatible with Bitwarden's match types.
 
+import { registrableDomain } from './psl.js';
+
 export const UriMatch = Object.freeze({ Domain: 0, Host: 1, StartsWith: 2, Exact: 3, RegularExpression: 4, Never: 5 });
 
 const isIp = (h) => /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(':') || h.startsWith('[');
 const normHost = (h) => h.toLowerCase().replace(/\.$/, '');
 
-// Registries rather than sites: anyone can get a subdomain there. Without a full public-suffix list
-// this errs on the safe side: a saved host that is one of these (or looks like one) matches only itself.
-const SHARED_SUFFIXES = new Set([
-  'github.io', 'gitlab.io', 'herokuapp.com', 'blogspot.com', 'netlify.app', 'vercel.app', 'pages.dev',
-  'workers.dev', 'azurewebsites.net', 'cloudfront.net', 'appspot.com', 'firebaseapp.com', 'web.app',
-  'duckdns.org', 'ddns.net', 'myshopify.com', 'onrender.com', 'fly.dev', 'ngrok.io', 'ngrok-free.app',
-  'amazonaws.com', 'synology.me', 'glitch.me', 'repl.co', 'dyndns.org', 'no-ip.org', 'freeddns.org',
-]);
-const SECOND_LEVEL = /^(co|com|net|org|gov|edu|ac|or|ne|go|gv|ltd|plc|me|mil|nom|sch|info|biz|gob|nic)$/;
-
-/** True for a host that is a public suffix, or looks like one (single label, co.uk, com.ng, gov.ua ...). */
+/** True for a host that is itself a public suffix (or an IP); such a host must match only itself. */
 export function suffixLike(host) {
-  const p = host.split('.');
-  if (p.length < 2 || SHARED_SUFFIXES.has(host)) return true;
-  return p.length === 2 && p[1].length === 2 && SECOND_LEVEL.test(p[0]);
+  return !registrableDomain(host);
 }
 
 /**

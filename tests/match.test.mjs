@@ -19,6 +19,13 @@ test('domain match: siblings under shared suffixes never match', () => {
   assert.ok(!sameSite('10.0.0.1', '1.10.0.0.1'));
 });
 
+test('public-suffix rules also cover less common shared suffixes', () => {
+  assert.ok(!sameSite('foo.ck', 'bar.foo.ck')); // *.ck is a public suffix
+  assert.ok(sameSite('bar.foo.ck', 'x.bar.foo.ck'));
+  assert.ok(!sameSite('a.github.io', 'b.github.io'));
+  assert.ok(sameSite('foo.github.io', 'x.foo.github.io'));
+});
+
 test('app URIs never match web pages', () => {
   assert.ok(!uriMatches('androidapp://com.amazon.mShop.android.shopping', null, 'https://android.shopping/'));
   assert.ok(!uriMatches('iosapp://com.bank.app', 1, 'https://com.bank.app/'));

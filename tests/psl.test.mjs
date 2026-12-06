@@ -11,7 +11,7 @@ test('the pinned public suffix list is the reviewed snapshot', () => {
   const raw = readFileSync(new URL('./fixtures/public_suffix_list.dat', import.meta.url));
   assert.equal(createHash('sha256').update(raw).digest('hex'), RAW_SHA256);
   const rules = raw.toString('utf8').split('\n').filter((l) => l.trim() && !l.trim().startsWith('//'));
-  assert.equal(PSL_TEXT.split('\n').length, rules.length);
+  assert.equal(PSL_TEXT, rules.join('\n'));
 });
 
 test('host normalisation rejects non-host input and punycodes IDN', () => {

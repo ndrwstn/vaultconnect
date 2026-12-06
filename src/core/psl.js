@@ -36,7 +36,7 @@ let cached;
 
 function parse() {
   if (cached) return cached;
-  const normal = [], wildcard = [], exception = [];
+  const normal = new Set(), wildcard = new Set(), exception = new Set();
   for (const line of PSL_TEXT.split('\n')) {
     let rule = line.trim();
     if (!rule || rule.startsWith('//')) continue;
@@ -46,38 +46,26 @@ function parse() {
     else if (isWildcard) rule = rule.slice(2);
     rule = toAscii(rule);
     if (!rule) continue;
-    const labels = rule.split('.');
-    if (!labels.length || labels.some((l) => !l)) continue;
-    (isException ? exception : isWildcard ? wildcard : normal).push(isWildcard ? ['*', ...labels] : labels);
+    if (isException) exception.add(`!${rule}`);
+    else if (isWildcard) wildcard.add(`*.${rule}`);
+    else normal.add(rule);
   }
   cached = { normal, wildcard, exception };
   return cached;
-}
-
-function matches(hostLabels, ruleLabels) {
-  if (ruleLabels.length > hostLabels.length) return false;
-  const offset = hostLabels.length - ruleLabels.length;
-  for (let i = 0; i < ruleLabels.length; i++) {
-    const rule = ruleLabels[i];
-    if (rule === '*') continue; // PSL wildcards match exactly one label
-    if (rule !== hostLabels[offset + i]) return false;
-  }
-  return true;
 }
 
 /** The public-suffix labels of a normalised host. */
 export function publicSuffixLabels(host) {
   const labels = host.split('.');
   const { normal, wildcard, exception } = parse();
-  let best = null;
-  for (const rule of exception) {
-    if (matches(labels, rule) && (!best || rule.length - 1 > best.length)) best = { length: rule.length - 1, exception: true };
+  let exceptionLength = 0, best = 0;
+  for (let length = labels.length; length >= 1; length--) {
+    const suffix = labels.slice(-length).join('.');
+    if (exception.has(`!${suffix}`)) exceptionLength = Math.max(exceptionLength, length - 1);
+    if (normal.has(suffix)) best = Math.max(best, length);
+    if (wildcard.has(`*.${suffix}`)) best = Math.max(best, length + 1);
   }
-  if (best) return labels.slice(-Math.max(1, best.length));
-  best = null;
-  for (const rule of normal) if (matches(labels, rule) && (!best || rule.length > best.length)) best = { length: rule.length };
-  for (const rule of wildcard) if (matches(labels, rule) && (!best || rule.length > best.length)) best = { length: rule.length };
-  return labels.slice(-(best?.length ?? 1));
+  return labels.slice(-Math.max(1, exceptionLength || best));
 }
 
 /** The registrable domain (eTLD+1), or null when the host is itself a public suffix. */
@@ -90,7 +78,10 @@ export function registrableDomain(host) {
   return labels.slice(-(suffix.length + 1)).join('.');
 }
 
-/** WebAuthn RP ID rule: the host itself or its registrable domain. */
+/**
+ * WebAuthn RP ID rule: the host itself or its registrable domain (eTLD+1). Intermediate
+ * subdomains are not registrable domains under the URL standard; only these two are accepted.
+ */
 export function validRpId(rpId, host) {
   const h = normalizeHost(host);
   const r = normalizeHost(rpId);

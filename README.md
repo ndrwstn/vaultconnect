@@ -205,6 +205,10 @@ dot means live sync is connected.
 Websites that request user verification (`userVerification: "required"`) ask for the master password or a
 registered security key again in the passkey window. `preferred` requests use user presence only: a click on an
 already unlocked vault is not a fresh verification, so the UV flag is never asserted without one.
+
+RP IDs must be the page's host itself or its registrable domain (eTLD+1), matching the URL standard.
+Intermediate subdomains are not independent registrable domains and are rejected. Password URI matching uses
+the same pinned Public Suffix List, so a saved host that is a public suffix never extends to sibling sites.
 - **Unlock with a security key:** Settings → *Unlock with security key* → **Add security key**. After that the
   locked popup asks for the key first; the master password always works too. In Firefox, unlocking (key or
   master password) always happens in a separate browser window, where Firefox shows its key and PIN prompt.
