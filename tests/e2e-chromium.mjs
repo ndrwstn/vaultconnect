@@ -109,6 +109,19 @@ const srv = http.createServer((q, r) => {
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
+  // Two forms with a PIN and a code field each: the code belongs to the form the fill was invoked from.
+  if (q.url.startsWith('/two-forms-otp')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=f1><input id=u name=username style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px">
+        <input id=pin name=pin type=password style="width:80px;height:32px">
+        <input id=otp1 name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>
+      <form id=f2><input id=u2 name=username style="width:300px;height:32px">
+        <input id=p2 name=passwd type=password style="width:300px;height:32px">
+        <input id=pin2 name=pin type=password style="width:80px;height:32px">
+        <input id=otp2 name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>`);
+    return;
+  }
   // Two independent login forms: invoking the fill from the PIN in the second must fill the second only.
   if (q.url.startsWith('/two-forms')) {
     r.end(`<!doctype html><body style="margin:40px">
@@ -661,7 +674,19 @@ try {
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
-  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.
+  // A one-time code goes into the form the fill was invoked from, not the first code field on the page.
+  {
+    const t = await open(loginUrl.replace('/login', '/two-forms-otp'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('pin2').focus()`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const got = await evalIn(t, `[...['u','p','pin','otp1','u2','p2','pin2','otp2'].map((id) => document.getElementById(id).value)]`);
+    check('two forms: the one-time code goes to the selected form', r.ok && got[3] === '' && /^\d{6}$/.test(got[7]) && got[4] === 'key-user' && got[5] === 'key-pw', JSON.stringify({ r: r.data ?? r.error, got }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.
   {
     const t = await open(loginUrl.replace('/login', '/hidden-primary'));
     await cdp('Target.activateTarget', { targetId: t.targetId });

@@ -73,13 +73,17 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   const inputs = all.filter(usable);
 
   const kinds = new Map(inputs.map((i) => [i, classify(i)]));
-  const focused = document.activeElement instanceof HTMLInputElement && usable(document.activeElement) ? document.activeElement : null;
+  // The focused input, also inside open shadow roots (there document.activeElement is the host element).
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  const focused = active instanceof HTMLInputElement && usable(active) ? active : null;
   const focusedKind = focused ? kinds.get(focused) : null;
   const pwFields = inputs.filter((i) => kinds.get(i) === 'password');
-  // A PIN the user invoked VaultConnect from selects its own form: fill that form's password, not the first
-  // password on the page. Without a password in that form, fill nothing (never a different login form).
-  const focusScope = focusedKind === 'extra' ? rootOf(focused) : null;
-  const candidates = focusScope ? pwFields.filter((i) => rootOf(i) === focusScope) : pwFields;
+  // A PIN (or code field) the user invoked VaultConnect from selects its own form: fill that form's password and
+  // code, not the first one elsewhere on the page. Without a password in that form, fill no password at all
+  // (never a different login form).
+  const focusForm = focusedKind === 'password' || focusedKind === 'extra' || focusedKind === 'otp' ? rootOf(focused) : null;
+  const candidates = focusForm ? pwFields.filter((i) => rootOf(i) === focusForm) : pwFields;
   const pwField = focusedKind === 'password' ? focused : candidates.find((i) => i.autocomplete !== 'new-password') ?? candidates[0] ?? null;
   const pwScope = pwField ? formOf(pwField) : null;
   // The username goes into a username field, or a plain text field when the form has none; never into a one-time
@@ -101,7 +105,8 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   // so a page cannot observe a new password next to the previous login's PIN.
   const changes = new Map(); // element -> value, written before the events below
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-  const otpFields = inputs.filter((i) => kinds.get(i) === 'otp');
+  const otpScope = focusForm ?? pwScope;
+  const otpFields = inputs.filter((i) => kinds.get(i) === 'otp' && (!otpScope || rootOf(i) === otpScope));
 
   const custom = Array.isArray(customFields) ? customFields : [];
   const customFor = (el) => {
@@ -136,7 +141,8 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   for (const [el, value] of wanted) { changes.set(el, value); nextFilled.set(el, value); filledExtra = true; }
   globalThis.__vaultconnectFilledExtras = nextFilled;
 
-  // One-time code: the focused code field, else the first one. Split inputs (one box per digit) get one digit each.
+  // One-time code: the focused code field, else the first one, in the selected form when there is one (a standalone
+  // code page has none, and keeps using the page's code field). Split inputs (one box per digit) get one digit each.
   let filledOtp = false;
   if (totp && otpFields.length) {
     const boxes = otpFields.filter((i) => i.maxLength === 1);
