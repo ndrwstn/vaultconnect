@@ -74,8 +74,14 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
 
   const kinds = new Map(inputs.map((i) => [i, classify(i)]));
   const focused = document.activeElement instanceof HTMLInputElement && usable(document.activeElement) ? document.activeElement : null;
+  const focusedKind = focused ? kinds.get(focused) : null;
   const pwFields = inputs.filter((i) => kinds.get(i) === 'password');
-  const pwField = focused && kinds.get(focused) === 'password' ? focused : pwFields.find((i) => i.autocomplete !== 'new-password') ?? pwFields[0] ?? null;
+  // A PIN the user invoked VaultConnect from selects its own form: fill that form's password, not the first
+  // password on the page. Without a password in that form, fill nothing (never a different login form).
+  const focusScope = focusedKind === 'extra' ? rootOf(focused) : null;
+  const candidates = focusScope ? pwFields.filter((i) => rootOf(i) === focusScope) : pwFields;
+  const pwField = focusedKind === 'password' ? focused : candidates.find((i) => i.autocomplete !== 'new-password') ?? candidates[0] ?? null;
+  const pwScope = pwField ? formOf(pwField) : null;
   // The username goes into a username field, or a plain text field when the form has none; never into a one-time
   // code field. The focused field is preferred under the same rule ("first name" next to an email field: no).
   const hasUserField = inputs.some((i) => kinds.get(i) === 'username');
@@ -84,44 +90,19 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   let userField = null;
   if (focused && focused !== pwField && userish(focused)) userField = focused;
   else if (pwField) {
-    const scope = pwField.form ? inputs.filter((i) => i.form === pwField.form) : inputs;
+    const scope = pwScope ? inputs.filter((i) => formOf(i) === pwScope) : inputs;
     const before = scope.slice(0, scope.indexOf(pwField));
     userField = before.findLast((i) => kinds.get(i) === 'username') ?? before.findLast((i) => kinds.get(i) === 'text') ?? null;
-  } else {
+  } else if (focusedKind !== 'extra') {
     userField = inputs.find((i) => kinds.get(i) === 'username') ?? null;
   }
 
-  const setValue = (el, v) => {
-    el.focus();
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    setter.call(el, v);
-    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-  };
-
-  // One-time code: the focused code field, else the first one. Split inputs (one box per digit) get one digit each.
-  let filledOtp = false;
+  // Plan every write first: stale extra values are cleared and new credentials set before any input/change event,
+  // so a page cannot observe a new password next to the previous login's PIN.
+  const changes = new Map(); // element -> value, written before the events below
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   const otpFields = inputs.filter((i) => kinds.get(i) === 'otp');
-  if (totp && otpFields.length) {
-    const boxes = otpFields.filter((i) => i.maxLength === 1);
-    if (boxes.length >= totp.length) {
-      [...totp].forEach((d, i) => setValue(boxes[i], d));
-    } else {
-      setValue(focused && kinds.get(focused) === 'otp' ? focused : otpFields[0], totp);
-    }
-    filledOtp = true;
-  }
 
-  let filledUser = false, filledPw = false, filledExtra = false;
-  if (userField && username) { setValue(userField, username); filledUser = true; }
-  if (pwField && password) { setValue(pwField, password); filledPw = true; }
-
-  // Extra secret fields (PIN/passcode): a custom field fills the page field whose id, name, aria-label or
-  // placeholder equals its name (exact, case-insensitive, as Bitwarden matches custom fields). Only the ones the
-  // classifier marked 'extra' are touched, and only in the chosen password's form: without that form nothing is
-  // filled (a missing form is not permission to write into every other form on the page). What this extension
-  // wrote is remembered per field, so the next fill of another login clears a stale PIN. A value the user changed
-  // in between is theirs and stays.
   const custom = Array.isArray(customFields) ? customFields : [];
   const customFor = (el) => {
     const names = [el.id, el.name, el.getAttribute('aria-label') ?? '', el.placeholder ?? '']
@@ -129,22 +110,54 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
     return custom.find((f) => f?.name && names.includes(String(f.name).trim().toLowerCase())) ?? null;
   };
   const extraFields = inputs.filter((i) => kinds.get(i) === 'extra');
-  const pwScope = pwField ? formOf(pwField) : null;
   const scoped = pwScope ? extraFields.filter((e) => formOf(e) === pwScope) : [];
-  // In this extension's isolated world, not the page: survives further fills of the same document.
-  const prevFilled = globalThis.__vaultconnectFilledExtras instanceof Map ? globalThis.__vaultconnectFilledExtras : new Map();
-  const nextFilled = new Map(prevFilled);
+  // Extra secret fields (PIN/passcode): a custom field fills the page field whose id, name, aria-label or
+  // placeholder equals its name (exact, case-insensitive, as Bitwarden matches custom fields). Only the ones the
+  // classifier marked 'extra' are touched, and only in the chosen password's form: without that form nothing is
+  // filled (a missing form is not permission to write into every other form on the page).
+  const wanted = new Map();
   for (const el of scoped.slice(0, 3)) {
     const f = customFor(el);
-    if (f?.value) { setValue(el, f.value); filledExtra = true; nextFilled.set(el, f.value); }
-    else if (prevFilled.has(el)) {
-      if (el.value === prevFilled.get(el)) setValue(el, ''); // still ours: a stale PIN from the previous login
-      nextFilled.delete(el); // anything else is the user's value now
-    }
+    if (f?.value) wanted.set(el, f.value);
   }
-  for (const el of nextFilled.keys()) if (!el.isConnected) nextFilled.delete(el);
+  // What this extension wrote is remembered per field (in its isolated world, not the page). On the next fill of
+  // another login, a field still holding our value is cleared even if it has since been hidden, disabled, renamed
+  // or reclassified; a value the user changed in between is theirs and stops being tracked. Fields of other forms
+  // keep their tracking and are left alone.
+  const prevFilled = globalThis.__vaultconnectFilledExtras instanceof Map ? globalThis.__vaultconnectFilledExtras : new Map();
+  const nextFilled = new Map();
+  let filledExtra = false;
+  for (const [el, value] of prevFilled) {
+    if (!el.isConnected) continue;
+    if (!pwScope || formOf(el) !== pwScope) { nextFilled.set(el, value); continue; }
+    if (wanted.has(el)) continue;
+    if (el.value === value) changes.set(el, ''); // stale PIN from the previous login
+  }
+  for (const [el, value] of wanted) { changes.set(el, value); nextFilled.set(el, value); filledExtra = true; }
   globalThis.__vaultconnectFilledExtras = nextFilled;
 
+  // One-time code: the focused code field, else the first one. Split inputs (one box per digit) get one digit each.
+  let filledOtp = false;
+  if (totp && otpFields.length) {
+    const boxes = otpFields.filter((i) => i.maxLength === 1);
+    if (boxes.length >= totp.length) {
+      [...totp].forEach((d, i) => changes.set(boxes[i], d));
+    } else {
+      changes.set(focused && kinds.get(focused) === 'otp' ? focused : otpFields[0], totp);
+    }
+    filledOtp = true;
+  }
+
+  let filledUser = false, filledPw = false;
+  if (userField && username) { changes.set(userField, username); filledUser = true; }
+  if (pwField && password) { changes.set(pwField, password); filledPw = true; }
+
+  for (const [el, value] of changes) setter.call(el, value);
+  for (const el of changes.keys()) {
+    el.focus();
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+  }
   (pwField ?? userField ?? (filledOtp ? otpFields[0] : null))?.focus();
   // Found: which fields the page has (a field may be found but stay empty when the login has no value for it).
   const r = { user: filledUser, password: filledPw, otp: filledOtp, extra: filledExtra,

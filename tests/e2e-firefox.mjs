@@ -54,6 +54,17 @@ const srv = http.createServer((q, r) => {
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
     return;
   }
+  // Two independent login forms: invoking the fill from the PIN in the second must fill the second only.
+  if (q.url.startsWith('/two-forms')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=f1><input id=u name=username style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px">
+        <input id=pin name=pin type=password style="width:80px;height:32px"></form>
+      <form id=f2><input id=u2 name=username style="width:300px;height:32px">
+        <input id=p2 name=passwd type=password style="width:300px;height:32px">
+        <input id=pin2 name=pin type=password style="width:80px;height:32px"></form>`);
+    return;
+  }
   // A PIN-only login (no password field) stays a password; a hidden password field does not make a PIN an extra.
   if (q.url.startsWith('/pin-only')) {
     r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
@@ -220,6 +231,16 @@ try {
     r = await msg('fill', { id: itemId });
     ev = await vals();
     check('extra field: no matching custom field, the PIN stays empty', r.ok && ev[0] === 'ff-user' && ev[1] === 'ff-pw-2' && ev[2] === '', JSON.stringify({ r: r.data ?? r.error, ev }));
+    await bidi('browsingContext.close', { context: t });
+  }
+  {
+    const t = await newTab(`${base}/two-forms`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(300);
+    await evalIn(t, `document.getElementById('pin2').focus()`);
+    r = await msg('fill', { id: efileId });
+    const got = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
+    check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, got }));
     await bidi('browsingContext.close', { context: t });
   }
 

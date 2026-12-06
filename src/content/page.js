@@ -70,6 +70,7 @@
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     if (r.width < 10 || r.height < 8) return false;
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false; // off-screen to the left/top
     if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const cs = getComputedStyle(el);
     return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05;
@@ -94,7 +95,9 @@
     if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
     return 'text';
   };
-  const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter((el) => usable(el) && classify(el) === 'password');
+  // Visible only: a hidden password input must not turn a PIN login into a new-password form, become a generator
+  // target, or be captured as the saved password.
+  const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter((el) => usable(el) && visible(el) && classify(el) === 'password');
 
   function kindOf(el) {
     if (!usable(el)) return null;

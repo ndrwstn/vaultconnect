@@ -109,10 +109,28 @@ const srv = http.createServer((q, r) => {
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
+  // Two independent login forms: invoking the fill from the PIN in the second must fill the second only.
+  if (q.url.startsWith('/two-forms')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=f1><input id=u name=username style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px">
+        <input id=pin name=pin type=password style="width:80px;height:32px"></form>
+      <form id=f2><input id=u2 name=username style="width:300px;height:32px">
+        <input id=p2 name=passwd type=password style="width:300px;height:32px">
+        <input id=pin2 name=pin type=password style="width:80px;height:32px"></form>`);
+    return;
+  }
   // A PIN-only login (no password field) stays a password; a hidden password field does not make a PIN an extra.
   if (q.url.startsWith('/pin-only')) {
     r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
       <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/hidden-primary-filled')) {
+    r.end(`<!doctype html><body style="margin:40px"><form onsubmit="return false"><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px">
+      <input id=p name=passwd type=password value="hidden-old" style="display:none">
+      <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
   if (q.url.startsWith('/hidden-primary')) {
@@ -627,6 +645,54 @@ try {
     check('extra field: save prompt offers the changed password', r.data?.kind === 'update' && r.data.id === efileId, JSON.stringify(r.data ?? r.error));
     const d = await msg(opts, 'pendingDraft', { token: r.data?.token });
     check('extra field: the draft password is the password field, not the PIN', d.data?.password === 'efile-pw-2', JSON.stringify(d.data ?? d.error));
+    await msg(opts, 'pendingDismiss', { token: r.data?.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // Invoked from the PIN in the second of two forms: that form is filled, not the first one.
+  {
+    const t = await open(loginUrl.replace('/login', '/two-forms'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('pin2').focus()`);
+    r = await msg(opts, 'fill', { id: efileId });
+    const got = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
+    check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, got }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.
+  {
+    const t = await open(loginUrl.replace('/login', '/hidden-primary'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('pin').focus()`);
+    await new Promise((res) => setTimeout(res, 600));
+    const vk = { ArrowDown: 40, Enter: 13 };
+    for (const [key, alt, waitBefore] of [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['Enter', false, 200]]) {
+      await new Promise((res) => setTimeout(res, waitBefore));
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0, ...(key === 'Enter' ? { text: '\r' } : {}) }, t.sessionId);
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0 }, t.sessionId);
+    }
+    await new Promise((res) => setTimeout(res, 700));
+    const got = await evalIn(t, `[document.getElementById('u').value, document.getElementById('pin').value]`);
+    check('hidden password: the PIN menu fills the login, no generated password', got[0] === 'key-user' && got[1] === 'key-pw', JSON.stringify(got));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // PIN-only login with a populated hidden password: the save prompt captures the visible PIN, not the hidden field.
+  {
+    const t = await open(loginUrl.replace('/login', '/hidden-primary-filled'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `(document.getElementById('u').value = 'hidden-view', document.getElementById('pin').value = 'p1n2', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 1200));
+    r = await msg(opts, 'pending');
+    check('hidden password: save prompt offered for the typed PIN login', r.data?.kind === 'add' && r.data.username === 'hidden-view', JSON.stringify(r.data ?? r.error));
+    const d = await msg(opts, 'pendingDraft', { token: r.data?.token });
+    check('hidden password: the draft password is the visible PIN, not the hidden field', d.data?.password === 'p1n2', JSON.stringify(d.data ?? d.error));
     await msg(opts, 'pendingDismiss', { token: r.data?.token });
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
