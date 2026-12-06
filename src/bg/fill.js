@@ -155,12 +155,12 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   // authentication scope (a dynamic form may have hidden its password since the last fill), while new custom
   // values are only written when the password's form is available. Fields of other forms keep their tracking.
   const nextFilled = new Map();
-  let filledExtra = false;
+  let filledExtra = false, clearedExtra = false;
   for (const [el, value] of prevFilled) {
     if (!el.isConnected) continue;
     if (!fillScope || rootOf(el) !== fillScope) { nextFilled.set(el, value); continue; }
     if (wanted.has(el)) continue;
-    if (el.value === value) changes.set(el, ''); // stale PIN from the previous login
+    if (el.value === value) { changes.set(el, ''); clearedExtra = true; } // stale PIN from the previous login
   }
   for (const [el, value] of wanted) { changes.set(el, value); nextFilled.set(el, value); knownExtras.add(el); filledExtra = true; }
   globalThis.__vaultconnectFilledExtras = nextFilled;
@@ -192,9 +192,9 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   }
   (pwField ?? userField ?? (filledOtp ? otpFields[0] : null))?.focus();
   // Found: which fields the page has (a field may be found but stay empty when the login has no value for it).
-  const r = { user: filledUser, password: filledPw, otp: filledOtp, extra: filledExtra,
+  const r = { user: filledUser, password: filledPw, otp: filledOtp, extra: filledExtra, clearedExtra,
     found: { user: !!userField, password: !!pwField, otp: otpFields.length > 0, extra: extraFields.length > 0 } };
-  if (!filledUser && !filledPw && !filledOtp && !filledExtra) {
+  if (!filledUser && !filledPw && !filledOtp && !filledExtra && !clearedExtra) {
     // Nothing filled: what the page had, for the debug log (type / kind / why skipped), and where it was.
     r.seen = all.filter((el) => !['hidden', 'submit', 'button', 'checkbox', 'radio', 'image', 'reset', 'file'].includes((el.getAttribute('type') ?? '').toLowerCase()))
       .slice(0, 12).map((el) => `${(el.getAttribute('type') || 'text').toLowerCase()}/${classify(el) ?? '-'}/${skipped(el)}`);

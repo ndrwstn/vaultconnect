@@ -102,6 +102,10 @@ test('an extra field counts as filled, with or without a matching custom field',
   r = await fill({ id: 'c4' });
   assert.equal(r.ok, true, 'a PIN field without a custom field is not an error');
   assert.equal(r.extra, false);
+  nextResult = { user: false, password: false, otp: false, extra: false, clearedExtra: true, found: { user: false, password: false, otp: false, extra: true } };
+  r = await fill({ id: 'c4' });
+  assert.equal(r.ok, true, 'clearing a stale extra field alone is a successful fill');
+  assert.equal(r.clearedExtra, true);
   nextResult = null;
 });
 

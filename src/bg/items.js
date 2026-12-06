@@ -214,14 +214,15 @@ export async function fillInto({ tabId, frameId, origin, id }) {
   // Which fields were filled, by name only (never values); "none" with no error: no usable field on the page.
   const filled = [r.user && 'username field', r.password && 'password field', r.extra && 'extra field', r.otp && 'code field'].filter(Boolean);
   const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.extra && 'extra field', r.found?.otp && 'code field'].filter(Boolean);
+  const cleared = r.clearedExtra ? 'extra field' : 'none';
   // What the login lacks for the fields the page has (no values: only which parts are empty).
   const missing = [r.found?.user && !s.username && 'username', r.found?.password && !s.password && 'password',
     r.found?.otp && !s.totp && 'TOTP secret'].filter(Boolean);
   dlog('page', 'fill', { version: buildVersion(), host: new URL(origin).host, frameId, filled: filled.join(', ') || 'none',
-    found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
+    cleared, found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
     ...(r.seen ? { fields: r.seen, iframes: r.frames, topFrame: r.top } : {}), ...(res?.result === undefined ? { injected: 'no result' } : {}) });
   if (r.error) throw new Error(r.error);
-  if (!r.user && !r.password && !r.otp && !r.extra) {
+  if (!r.user && !r.password && !r.otp && !r.extra && !r.clearedExtra) {
     if (missing.length) throw new Error(`This login has no ${missing.join(' or ')} for the fields on this page`);
     throw new Error('No login fields found on this page');
   }
