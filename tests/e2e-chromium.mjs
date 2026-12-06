@@ -109,6 +109,20 @@ const srv = http.createServer((q, r) => {
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
+  // A search box outside the login form must not take the username.
+  if (q.url.startsWith('/search-login')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=search><input id=s name=q type=text style="width:300px;height:32px"></form>
+      <form id=login><input id=u name=field1 type=text style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px"></form>`);
+    return;
+  }
+  // Two code-only forms (no focus, no password): split boxes must come from one form.
+  if (q.url.startsWith('/otp-two-forms-boxes')) {
+    const boxes = (p) => [1,2,3,4,5,6].map((i) => `<input id=${p}${i} name=otp${i} inputmode=numeric maxlength=1 style="width:30px;height:32px">`).join('');
+    r.end(`<!doctype html><body style="margin:40px"><form>${boxes('a')}</form><form>${boxes('b')}</form>`);
+    return;
+  }
   // A code-only step in a second form without a password: its username stays in that form.
   if (q.url.startsWith('/otp-second')) {
     r.end(`<!doctype html><body style="margin:40px">
@@ -711,7 +725,18 @@ try {
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
-  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.
+  // No focus, two code-only forms: one form gets the digits, the other stays empty.
+  {
+    const t = await open(loginUrl.replace('/login', '/otp-two-forms-boxes'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const got = await evalIn(t, `[1,2,3,4,5,6].map((i) => [document.getElementById('a'+i).value, document.getElementById('b'+i).value])`);
+    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b], i) => a === String(i + 1) && b === ''), JSON.stringify(got));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.
   {
     const t = await open(loginUrl.replace('/login', '/hidden-primary'));
     await cdp('Target.activateTarget', { targetId: t.targetId });
@@ -814,6 +839,8 @@ try {
     // A PIN-only login is still a password; an invisible password field is not a primary credential.
     ['/pin-only', 'pin', ['u', 'pin'], ['key-user', 'key-pw']],
     ['/hidden-primary', 'pin', ['u', 'pin', 'p'], ['key-user', 'key-pw', '']],
+    // A focused search box in another form must not take the username.
+    ['/search-login', 's', ['s', 'u', 'p'], ['', 'key-user', 'key-pw']],
   ]) {
     const t = await open(loginUrl.replace('/login', path));
     await cdp('Target.activateTarget', { targetId: t.targetId });

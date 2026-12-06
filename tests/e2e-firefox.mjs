@@ -54,6 +54,20 @@ const srv = http.createServer((q, r) => {
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
     return;
   }
+  // A search box outside the login form must not take the username.
+  if (q.url.startsWith('/search-login')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=search><input id=s name=q type=text style="width:300px;height:32px"></form>
+      <form id=login><input id=u name=field1 type=text style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px"></form>`);
+    return;
+  }
+  // Two code-only forms (no focus, no password): split boxes must come from one form.
+  if (q.url.startsWith('/otp-two-forms-boxes')) {
+    const boxes = (p) => [1,2,3,4,5,6].map((i) => `<input id=${p}${i} name=otp${i} inputmode=numeric maxlength=1 style="width:30px;height:32px">`).join('');
+    r.end(`<!doctype html><body style="margin:40px"><form>${boxes('a')}</form><form>${boxes('b')}</form>`);
+    return;
+  }
   // A code-only step in a second form without a password: its username stays in that form.
   if (q.url.startsWith('/otp-second')) {
     r.end(`<!doctype html><body style="margin:40px">
@@ -186,6 +200,8 @@ try {
     // A PIN-only login is still a password; an invisible password field is not a primary credential.
     ['/pin-only', 'pin', ['u', 'pin'], ['ff-user', 'ff-pw']],
     ['/hidden-primary', 'pin', ['u', 'pin', 'p'], ['ff-user', 'ff-pw', '']],
+    // A focused search box in another form must not take the username.
+    ['/search-login', 's', ['s', 'u', 'p'], ['', 'ff-user', 'ff-pw']],
   ]) {
     const t = await newTab(`${base}${path}`);
     await bidi('browsingContext.activate', { context: t });
@@ -277,6 +293,15 @@ try {
     r = await msg('fill', { id: itemId });
     const got = await evalIn(t, `[...['u','p','u2','otp2'].map((id) => document.getElementById(id).value)]`);
     check('OTP-only form: username and code stay in the focused form', r.ok && got[0] === '' && got[2] === 'ff-user' && /^\d{6}$/.test(got[3]), JSON.stringify({ r: r.data ?? r.error, got }));
+    await bidi('browsingContext.close', { context: t });
+  }
+  {
+    const t = await newTab(`${base}/otp-two-forms-boxes`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(300);
+    r = await msg('fill', { id: itemId });
+    const got = await evalIn(t, `[1,2,3,4,5,6].map((i) => [document.getElementById('a'+i).value, document.getElementById('b'+i).value])`);
+    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b], i) => a === String(i + 1) && b === ''), JSON.stringify(got));
     await bidi('browsingContext.close', { context: t });
   }
   {

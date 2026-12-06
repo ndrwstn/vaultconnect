@@ -78,13 +78,9 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
   const focused = active instanceof HTMLInputElement && usable(active) ? active : null;
   const focusedKind = focused ? kinds.get(focused) : null;
-  // The username goes into a username field, or a plain text field when the form has none; never into a one-time
-  // code field.
-  const hasUserField = inputs.some((i) => kinds.get(i) === 'username');
-  const userish = (el) => kinds.get(el) === 'username' || (kinds.get(el) === 'text' && !hasUserField);
   // One authentication scope, decided before any credential target: the form of the field the user invoked
-  // VaultConnect from (password, PIN, code field or username). Username, password, PIN and code are all taken from
-  // that form only; a page without such a focus keeps the previous document-wide selection.
+  // VaultConnect from (password, PIN, code field or username). Username, password, PIN and stale secrets are all
+  // taken from that form only; a page without such a focus keeps the previous document-wide selection.
   const focusSelectsForm = focusedKind === 'password' || focusedKind === 'extra' || focusedKind === 'otp' || focusedKind === 'username'
     || (focusedKind === 'text' && inputs.some((i) => rootOf(i) === rootOf(focused) && kinds.get(i) === 'password'));
   const authScope = focused && focusSelectsForm ? rootOf(focused) : null;
@@ -92,22 +88,33 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   const candidates = authScope ? pwFields.filter((i) => rootOf(i) === authScope) : pwFields;
   const pwField = focusedKind === 'password' ? focused : candidates.find((i) => i.autocomplete !== 'new-password') ?? candidates[0] ?? null;
   const pwScope = pwField ? formOf(pwField) : null; // extra secrets need a real form
-  const fillScope = authScope ?? (pwField ? rootOf(pwField) : null);
+  const baseScope = authScope ?? (pwField ? rootOf(pwField) : null);
 
-  // The focused field is preferred under the same rule ("first name" next to an email field: no).
+  // The username goes into a username field, or a plain text field when the scope has none; never into a one-time
+  // code field. Whether a field counts as a username is decided inside the scope, not by another form's field.
+  const hasUsername = (scope) => inputs.some((i) => kinds.get(i) === 'username' && (!scope || rootOf(i) === scope));
+  const userish = (el, scope = baseScope) => kinds.get(el) === 'username' || (kinds.get(el) === 'text' && !hasUsername(scope));
+
+  // The focused field is preferred under the same rule ("first name" next to an email field: no), but only when it
+  // belongs to the scope: a search box in another form must not take the username while the password goes to the
+  // login form.
   let userField = null;
-  if (focused && focused !== pwField && userish(focused)) userField = focused;
+  if (focused && focused !== pwField && (!baseScope || rootOf(focused) === baseScope) && userish(focused, baseScope)) userField = focused;
   else if (pwField) {
-    const scope = fillScope ? inputs.filter((i) => rootOf(i) === fillScope) : inputs;
+    const scope = baseScope ? inputs.filter((i) => rootOf(i) === baseScope) : inputs;
     const before = scope.slice(0, scope.indexOf(pwField));
-    userField = before.findLast((i) => kinds.get(i) === 'username') ?? before.findLast((i) => kinds.get(i) === 'text') ?? null;
+    userField = before.findLast((i) => userish(i, baseScope)) ?? null;
   } else if (focusedKind === 'extra') {
     userField = null; // no password in the invoked form: fill nothing
-  } else if (fillScope) {
-    userField = inputs.find((i) => rootOf(i) === fillScope && userish(i)) ?? null;
+  } else if (baseScope) {
+    userField = inputs.find((i) => rootOf(i) === baseScope && userish(i, baseScope)) ?? null;
   } else {
     userField = inputs.find((i) => kinds.get(i) === 'username') ?? null;
   }
+  // Without a password, the username's form keeps the code field; with neither, the first code field's form does,
+  // so split one-digit boxes are never gathered from two forms.
+  const firstOtp = inputs.find((i) => kinds.get(i) === 'otp');
+  const fillScope = baseScope ?? (userField ? rootOf(userField) : firstOtp ? rootOf(firstOtp) : null);
 
   // Plan every write first: stale extra values are cleared and new credentials set before any input/change event,
   // so a page cannot observe a new password next to the previous login's PIN.
