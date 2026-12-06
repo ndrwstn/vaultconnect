@@ -24,6 +24,10 @@ test('public-suffix rules also cover less common shared suffixes', () => {
   assert.ok(sameSite('bar.foo.ck', 'x.bar.foo.ck'));
   assert.ok(!sameSite('a.github.io', 'b.github.io'));
   assert.ok(sameSite('foo.github.io', 'x.foo.github.io'));
+  assert.ok(!sameSite('amazonaws.com', 'execute-api.us-east-1.amazonaws.com')); // nested public suffix
+  assert.ok(!sameSite('amazonaws.com', 'x.execute-api.us-east-1.amazonaws.com'));
+  assert.ok(sameSite('amazonaws.com', 'foo.amazonaws.com'));
+  assert.ok(!sameSite('nom.br', 'foo.nom.br'));
 });
 
 test('app URIs never match web pages', () => {

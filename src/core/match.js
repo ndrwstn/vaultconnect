@@ -14,10 +14,10 @@ export function suffixLike(host) {
 }
 
 /**
- * Domain match without a public-suffix list: the page host must be the saved host or one of its
- * subdomains (a saved "www." is ignored). Sibling hosts never match, so a login for bank.com.ua does
- * not fill on evil.com.ua, nor one for me.duckdns.org on you.duckdns.org. A saved host that is a
- * public suffix (com, co.uk, github.io ...) never extends to subdomains: that would be every site there.
+ * Domain match with the pinned Public Suffix List: the page host must be the saved host or one of its
+ * subdomains (a saved "www." is ignored), and both must have the same registrable domain. Sibling hosts
+ * never match, so a login for bank.com.ua does not fill on evil.com.ua. A saved host that is a public
+ * suffix never extends to subdomains, and a nested public suffix cannot inherit the parent's login.
  */
 export function sameSite(savedHost, pageHost) {
   const saved = normHost(savedHost), page = normHost(pageHost);
@@ -25,7 +25,8 @@ export function sameSite(savedHost, pageHost) {
   if (isIp(saved) || isIp(page)) return false;
   const base = saved.replace(/^www\./, '');
   if (page === base) return !suffixLike(base);
-  return !suffixLike(base) && page.endsWith(`.${base}`);
+  if (suffixLike(base) || !page.endsWith(`.${base}`)) return false;
+  return registrableDomain(base) === registrableDomain(page);
 }
 
 /** This computer: localhost, its subdomains (RFC 6761, browsers treat them as secure), loopback addresses. */

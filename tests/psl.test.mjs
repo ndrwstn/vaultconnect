@@ -34,6 +34,13 @@ test('registrable domains use ICANN and private PSL rules', () => {
   assert.equal(registrableDomain('bar.foo.ck'), 'bar.foo.ck'); // *.ck
   assert.equal(registrableDomain('www.ck'), 'www.ck'); // !www.ck exception
   assert.equal(registrableDomain('http://example.com'), null);
+  assert.equal(registrableDomain('nom.br'), 'nom.br'); // base of *.nom.br is registrable
+  assert.equal(registrableDomain('foo.nom.br'), null);
+  assert.equal(registrableDomain('bar.foo.nom.br'), 'bar.foo.nom.br');
+  assert.equal(registrableDomain('kawasaki.jp'), 'kawasaki.jp');
+  assert.equal(registrableDomain('foo.kawasaki.jp'), null);
+  assert.equal(registrableDomain('sch.uk'), 'sch.uk');
+  assert.equal(registrableDomain('aivencloud.com'), 'aivencloud.com');
 });
 
 test('RP IDs are the host or its registrable domain only', () => {

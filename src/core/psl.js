@@ -63,7 +63,7 @@ export function publicSuffixLabels(host) {
     const suffix = labels.slice(-length).join('.');
     if (exception.has(`!${suffix}`)) exceptionLength = Math.max(exceptionLength, length - 1);
     if (normal.has(suffix)) best = Math.max(best, length);
-    if (wildcard.has(`*.${suffix}`)) best = Math.max(best, length + 1);
+    if (length < labels.length && wildcard.has(`*.${suffix}`)) best = Math.max(best, length + 1);
   }
   return labels.slice(-Math.max(1, exceptionLength || best));
 }
