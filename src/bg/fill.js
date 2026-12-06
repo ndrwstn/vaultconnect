@@ -71,6 +71,11 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   };
   walk(document);
   const inputs = all.filter(usable);
+  // Fields this extension filled as extra secrets before (isolated world, not the page). They stay extra even if
+  // the page reclassifies them: a PIN must never become the password when a dynamic form hides its password field.
+  const prevFilled = globalThis.__vaultconnectFilledExtras instanceof Map ? globalThis.__vaultconnectFilledExtras : new Map();
+  const knownExtras = globalThis.__vaultconnectExtraFields instanceof Set ? globalThis.__vaultconnectExtraFields : new Set();
+  const trackedExtra = (el) => el.isConnected && (prevFilled.has(el) || knownExtras.has(el));
 
   const kinds = new Map(inputs.map((i) => [i, classify(i)]));
   // The focused input, also inside open shadow roots (there document.activeElement is the host element).
@@ -84,7 +89,7 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   const focusSelectsForm = focusedKind === 'password' || focusedKind === 'extra' || focusedKind === 'otp' || focusedKind === 'username'
     || (focusedKind === 'text' && inputs.some((i) => rootOf(i) === rootOf(focused) && kinds.get(i) === 'password'));
   const authScope = focused && focusSelectsForm ? rootOf(focused) : null;
-  const pwFields = inputs.filter((i) => kinds.get(i) === 'password');
+  const pwFields = inputs.filter((i) => kinds.get(i) === 'password' && !trackedExtra(i));
   const candidates = authScope ? pwFields.filter((i) => rootOf(i) === authScope) : pwFields;
   const pwField = focusedKind === 'password' ? focused : candidates.find((i) => i.autocomplete !== 'new-password') ?? candidates[0] ?? null;
   const pwScope = pwField ? formOf(pwField) : null; // extra secrets need a real form
@@ -141,19 +146,21 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   }
   // What this extension wrote is remembered per field (in its isolated world, not the page). On the next fill of
   // another login, a field still holding our value is cleared even if it has since been hidden, disabled, renamed
-  // or reclassified; a value the user changed in between is theirs and stops being tracked. Fields of other forms
-  // keep their tracking and are left alone.
-  const prevFilled = globalThis.__vaultconnectFilledExtras instanceof Map ? globalThis.__vaultconnectFilledExtras : new Map();
+  // or reclassified; a value the user changed in between is theirs and stops being tracked. Cleanup follows the
+  // authentication scope (a dynamic form may have hidden its password since the last fill), while new custom
+  // values are only written when the password's form is available. Fields of other forms keep their tracking.
   const nextFilled = new Map();
   let filledExtra = false;
   for (const [el, value] of prevFilled) {
     if (!el.isConnected) continue;
-    if (!pwScope || formOf(el) !== pwScope) { nextFilled.set(el, value); continue; }
+    if (!fillScope || rootOf(el) !== fillScope) { nextFilled.set(el, value); continue; }
     if (wanted.has(el)) continue;
     if (el.value === value) changes.set(el, ''); // stale PIN from the previous login
   }
-  for (const [el, value] of wanted) { changes.set(el, value); nextFilled.set(el, value); filledExtra = true; }
+  for (const [el, value] of wanted) { changes.set(el, value); nextFilled.set(el, value); knownExtras.add(el); filledExtra = true; }
   globalThis.__vaultconnectFilledExtras = nextFilled;
+  for (const el of knownExtras) if (!el.isConnected) knownExtras.delete(el);
+  globalThis.__vaultconnectExtraFields = knownExtras;
 
   // One-time code: the focused code field, else the first one, in the selected form when there is one (a standalone
   // code page has none, and keeps using the page's code field). Split inputs (one box per digit) get one digit each.

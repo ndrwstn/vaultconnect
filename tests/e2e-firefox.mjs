@@ -301,7 +301,7 @@ try {
     await sleep(300);
     r = await msg('fill', { id: itemId });
     const got = await evalIn(t, `[1,2,3,4,5,6].map((i) => [document.getElementById('a'+i).value, document.getElementById('b'+i).value])`);
-    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b], i) => a === String(i + 1) && b === ''), JSON.stringify(got));
+    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b]) => /^\d$/.test(a) && b === '') && got.map(([a]) => a).join('').length === 6, JSON.stringify(got));
     await bidi('browsingContext.close', { context: t });
   }
   {

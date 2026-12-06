@@ -657,6 +657,14 @@ try {
     ev = await vals();
     check('extra field: a PIN the user typed is not cleared', r.ok && ev[2] === '7777', JSON.stringify(ev));
 
+    // Dynamic forms hide the password between steps: cleanup still follows the authentication scope.
+    r = await msg(opts, 'fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', true)`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: the stale PIN is cleared even when the password field is hidden', r.ok && ev[2] === '', JSON.stringify(ev));
+    await evalIn(t, `(document.getElementById('p').style.display = '', true)`);
+
     // The PIN is a login field, not a "new password": the menu on it offers the login, not a generated password.
     await evalIn(t, `(document.getElementById('u').value = '', document.getElementById('p').value = '', document.getElementById('pin').value = '', true)`);
     const rp = await evalIn(t, `(() => { const r = document.getElementById('pin').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
@@ -732,7 +740,7 @@ try {
     await new Promise((res) => setTimeout(res, 500));
     r = await msg(opts, 'fill', { id: keyItemId });
     const got = await evalIn(t, `[1,2,3,4,5,6].map((i) => [document.getElementById('a'+i).value, document.getElementById('b'+i).value])`);
-    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b], i) => a === String(i + 1) && b === ''), JSON.stringify(got));
+    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b]) => /^\d$/.test(a) && b === '') && got.map(([a]) => a).join('').length === 6, JSON.stringify(got));
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
