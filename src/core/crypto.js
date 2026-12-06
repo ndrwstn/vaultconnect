@@ -91,8 +91,14 @@ export function checkKdf(kdf) {
 /** Rough cost of a KDF setting, to notice when a server suddenly asks for weaker settings. */
 export function kdfStrength(kdf) {
   if (kdf.kdfType === KdfType.PBKDF2_SHA256) return kdf.iterations / 600_000;
-  if (kdf.kdfType === KdfType.Argon2id) return (kdf.memory * kdf.iterations) / (64 * 3) * 4; // Argon2id rated above PBKDF2
+  // Heuristic: Bitwarden's default Argon2id (64 MiB, 3) scores above PBKDF2 600k, but a minimum Argon2id does not.
+  if (kdf.kdfType === KdfType.Argon2id) return (kdf.memory * kdf.iterations) / (64 * 3) * 4;
   return 0;
+}
+
+/** Whether the server's new KDF settings are weaker than the last ones seen. */
+export function kdfDowngrade(prev, next, accepted = false) {
+  return !!prev && !accepted && kdfStrength(next) < kdfStrength(prev);
 }
 
 /**

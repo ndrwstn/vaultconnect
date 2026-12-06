@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { argon2id } from '../src/core/argon2.js';
-import { makeMasterKey, checkKdf, kdfStrength, WeakKdfError, KdfType } from '../src/core/crypto.js';
+import { makeMasterKey, checkKdf, kdfStrength, kdfDowngrade, WeakKdfError, KdfType } from '../src/core/crypto.js';
 
 const { createHash, randomBytes } = crypto;
 const hasArgon2 = typeof crypto.argon2Sync === 'function';
@@ -55,6 +55,17 @@ test('kdfStrength orders settings for downgrade detection', () => {
   const a64 = { kdfType: 1, iterations: 3, memory: 64, parallelism: 4 }, a16 = { kdfType: 1, iterations: 2, memory: 16, parallelism: 1 };
   assert.ok(kdfStrength(pb100) < kdfStrength(pb600));
   assert.ok(kdfStrength(a16) < kdfStrength(a64));
-  assert.ok(kdfStrength(pb600) < kdfStrength(a64)); // PBKDF2 -> Argon2id is an upgrade
-  assert.ok(kdfStrength(pb600) < kdfStrength(a16) || true);
+  assert.ok(kdfStrength(pb600) < kdfStrength(a64)); // default Argon2id is an upgrade
+  assert.ok(kdfStrength(pb600) > kdfStrength(a16)); // the metric is a heuristic: low Argon2id ranks below PBKDF2 600k
+});
+
+test('kdf downgrade detection covers both KDF types and an accepted change', () => {
+  const pb600 = { kdfType: 0, iterations: 600000 }, pb100 = { kdfType: 0, iterations: 100000 };
+  const a64 = { kdfType: 1, iterations: 3, memory: 64, parallelism: 4 }, a16 = { kdfType: 1, iterations: 2, memory: 16, parallelism: 1 };
+  assert.equal(kdfDowngrade(pb600, pb100), true);
+  assert.equal(kdfDowngrade(a64, a16), true);
+  assert.equal(kdfDowngrade(pb600, a16), true); // the heuristic's low-Argon2id case
+  assert.equal(kdfDowngrade(a16, pb600), false);
+  assert.equal(kdfDowngrade(pb600, pb100, true), false);
+  assert.equal(kdfDowngrade(null, pb100), false);
 });

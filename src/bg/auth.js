@@ -4,7 +4,7 @@
 
 import { VaultwardenApi, DeviceType, TwoFactorRequiredError, TwoFactorProvider } from '../core/api.js';
 import { deriveLogin, unwrapUserKey, masterPasswordUnlockData } from '../core/account.js';
-import { makeMasterKey, kdfStrength, checkKdf, purposeKey, encrypt, decryptString } from '../core/crypto.js';
+import { makeMasterKey, kdfDowngrade, checkKdf, purposeKey, encrypt, decryptString } from '../core/crypto.js';
 import { wrapKeyFromPrf, wrapUserKey as wrapWithKey, unwrapUserKey as unwrapWithKey } from '../core/keyunlock.js';
 import { b64u, fromB64u } from '../core/fido2.js';
 import {
@@ -107,7 +107,7 @@ export async function login({ server, email, password, remember, acceptKdfChange
   const kdfKey = `${api.base}|${email}`;
   const { kdfSeen = {} } = await local.get('kdfSeen');
   const prevKdf = kdfSeen[kdfKey];
-  if (prevKdf && kdfStrength(pre.kdf) < kdfStrength(prevKdf) && !acceptKdfChange) {
+  if (kdfDowngrade(prevKdf, pre.kdf, acceptKdfChange)) {
     dlog('lock', 'login stopped: server asks for weaker KDF settings than before');
     return { kdfWeaker: { from: describeKdf(prevKdf), to: describeKdf(pre.kdf) } };
   }
