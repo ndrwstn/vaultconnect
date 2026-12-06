@@ -59,7 +59,11 @@ export function reporter() {
 export async function extensionCopy({ server, allSites = false, prefix = 'vaultconnect-e2e-', edit } = {}) {
   const work = await mkdtemp(join(tmpdir(), prefix));
   const ext = join(work, 'ext');
-  for (const p of ['manifest.json', '_locales', 'icons', 'src', 'vendor']) await cp(join(root, p), join(ext, p), { recursive: true });
+  for (const p of ['manifest.json', 'managed-schema.json', '_locales', 'icons', 'src', 'vendor']) await cp(join(root, p), join(ext, p), { recursive: true });
+  // Test-only: Chromium builds without a policy provider reject chrome.storage.managed.get, which makes
+  // the managed-settings fail-closed path block login. The managed logic has its own unit tests.
+  const bg = join(ext, 'src/bg/main.js');
+  await writeFile(bg, `try { chrome.storage.managed.get = async () => ({}); } catch {}\n` + await readFile(bg, 'utf8'));
   const manifest = JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8'));
   const u = new URL(server); // no port in match patterns (Firefox does not accept one)
   manifest.host_permissions = [`${u.protocol}//${u.hostname}/*`, ...(allSites ? ['https://*/*', 'http://*/*'] : [])];

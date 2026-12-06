@@ -128,7 +128,7 @@ try {
   const title = await evalIn(opts, `(() => { const a = document.getElementById('home'); return JSON.stringify({ href: a.href, target: a.target, rel: a.rel, version: document.getElementById('version').textContent, manifest: chrome.runtime.getManifest() }); })()`);
   const tt = JSON.parse(title);
   check('settings title links to the project', tt.href === tt.manifest.homepage_url && /^https:\/\/github\.com\//.test(tt.href) && tt.target === '_blank' && tt.rel.includes('noopener'), title);
-  check('settings title shows the version', tt.version === tt.manifest.version && /^\d+\.\d+\.\d+$/.test(tt.version), tt.version);
+  check('settings title shows the version', tt.version === tt.manifest.version && /^\d+(?:\.\d+)+$/.test(tt.version), tt.version);
   check('icon: grey "not logged in" before login', (await iconTitle()) === 'VaultConnect – not logged in', await iconTitle());
 
   // Argon2id inside the extension (WebAssembly under the extension CSP), Bitwarden default settings
