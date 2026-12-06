@@ -109,6 +109,14 @@ const srv = http.createServer((q, r) => {
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
+  // An explicit code field and PIN in one login form.
+  if (q.url.startsWith('/otp-pin')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=p name=passwd type=password style="width:300px;height:32px">
+      <input id=pin name=pin type=password style="width:80px;height:32px">
+      <input id=otp name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>`);
+    return;
+  }
   // A search box outside the login form must not take the username.
   if (q.url.startsWith('/search-login')) {
     r.end(`<!doctype html><body style="margin:40px">
@@ -738,9 +746,13 @@ try {
     const t = await open(loginUrl.replace('/login', '/otp-two-forms-boxes'));
     await cdp('Target.activateTarget', { targetId: t.targetId });
     await new Promise((res) => setTimeout(res, 500));
+    const code = async () => (await msg(opts, 'secret', { id: keyItemId, field: 'totp' })).data?.value;
+    const before = await code();
     r = await msg(opts, 'fill', { id: keyItemId });
     const got = await evalIn(t, `[1,2,3,4,5,6].map((i) => [document.getElementById('a'+i).value, document.getElementById('b'+i).value])`);
-    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b]) => /^\d$/.test(a) && b === '') && got.map(([a]) => a).join('').length === 6, JSON.stringify(got));
+    const after = await code();
+    const joined = got.map(([a]) => a).join('');
+    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b]) => /^\d$/.test(a) && b === '') && [before, after].includes(joined), JSON.stringify({ got, before, after }));
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
@@ -849,6 +861,8 @@ try {
     ['/hidden-primary', 'pin', ['u', 'pin', 'p'], ['key-user', 'key-pw', '']],
     // A focused search box in another form must not take the username.
     ['/search-login', 's', ['s', 'u', 'p'], ['', 'key-user', 'key-pw']],
+    // Explicit code and PIN in one form: username, password and code, the PIN stays empty without a custom field.
+    ['/otp-pin', 'pin', ['u', 'p', 'pin', 'otp'], ['key-user', 'key-pw', '', /^\d{6}$/]],
   ]) {
     const t = await open(loginUrl.replace('/login', path));
     await cdp('Target.activateTarget', { targetId: t.targetId });

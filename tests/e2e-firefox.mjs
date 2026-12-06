@@ -54,6 +54,14 @@ const srv = http.createServer((q, r) => {
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
     return;
   }
+  // An explicit code field and PIN in one login form.
+  if (q.url.startsWith('/otp-pin')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=p name=passwd type=password style="width:300px;height:32px">
+      <input id=pin name=pin type=password style="width:80px;height:32px">
+      <input id=otp name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>`);
+    return;
+  }
   // A search box outside the login form must not take the username.
   if (q.url.startsWith('/search-login')) {
     r.end(`<!doctype html><body style="margin:40px">
@@ -202,6 +210,8 @@ try {
     ['/hidden-primary', 'pin', ['u', 'pin', 'p'], ['ff-user', 'ff-pw', '']],
     // A focused search box in another form must not take the username.
     ['/search-login', 's', ['s', 'u', 'p'], ['', 'ff-user', 'ff-pw']],
+    // Explicit code and PIN in one form: username, password and code, the PIN stays empty without a custom field.
+    ['/otp-pin', 'pin', ['u', 'p', 'pin', 'otp'], ['ff-user', 'ff-pw', '', /^\d{6}$/]],
   ]) {
     const t = await newTab(`${base}${path}`);
     await bidi('browsingContext.activate', { context: t });
@@ -299,9 +309,13 @@ try {
     const t = await newTab(`${base}/otp-two-forms-boxes`);
     await bidi('browsingContext.activate', { context: t });
     await sleep(300);
+    const code = async () => (await msg('secret', { id: itemId, field: 'totp' })).data?.value;
+    const before = await code();
     r = await msg('fill', { id: itemId });
     const got = await evalIn(t, `[1,2,3,4,5,6].map((i) => [document.getElementById('a'+i).value, document.getElementById('b'+i).value])`);
-    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b]) => /^\d$/.test(a) && b === '') && got.map(([a]) => a).join('').length === 6, JSON.stringify(got));
+    const after = await code();
+    const joined = got.map(([a]) => a).join('');
+    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b]) => /^\d$/.test(a) && b === '') && [before, after].includes(joined), JSON.stringify({ got, before, after }));
     await bidi('browsingContext.close', { context: t });
   }
   {
