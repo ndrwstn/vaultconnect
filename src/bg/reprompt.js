@@ -18,11 +18,25 @@ const GRANT_MS = 60_000;
 const grants = new Map(); // token -> { id, action, until }
 const uvGrants = new Map(); // token -> { id, until } (passkey user verification)
 
+/** Drop expired grants; called whenever a grant is issued or consumed. */
+export function pruneGrants(now = Date.now()) {
+  let removed = 0;
+  for (const [token, g] of grants) if (g.until < now) { grants.delete(token); removed++; }
+  for (const [token, g] of uvGrants) if (g.until < now) { uvGrants.delete(token); removed++; }
+  return removed;
+}
+
+/** A passkey request ended: its UV grant can never be used. */
+export function dropUvGrants(id) {
+  for (const [token, g] of uvGrants) if (g.id === id) uvGrants.delete(token);
+}
+
 export const needsReprompt = (id) => (state.index.find((e) => e.id === id)?.reprompt ?? 0) !== 0;
 
 /** After a successful confirmation: a one-time grant for this item and action. */
 export function issueGrant(id, action) {
   if (!Object.values(RepromptAction).includes(action)) throw new Error('Unknown action');
+  pruneGrants();
   const token = crypto.randomUUID();
   grants.set(token, { id, action, until: Date.now() + GRANT_MS });
   return token;
@@ -30,6 +44,7 @@ export function issueGrant(id, action) {
 
 /** After a fresh master-password / security-key check for a UV-required passkey request. */
 export function issueUvGrant(id) {
+  pruneGrants();
   const token = crypto.randomUUID();
   uvGrants.set(token, { id, until: Date.now() + GRANT_MS });
   return token;
@@ -37,6 +52,7 @@ export function issueUvGrant(id) {
 
 /** Throws unless the grant is for this passkey request, unused and still valid. */
 export function useUvGrant(id, grant) {
+  pruneGrants();
   const g = typeof grant === 'string' ? uvGrants.get(grant) : null;
   if (g) uvGrants.delete(grant);
   if (!g || g.id !== id || g.until < Date.now()) throw new Error('Confirm your identity first');

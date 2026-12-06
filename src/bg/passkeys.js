@@ -5,7 +5,7 @@
 
 import { openWindow } from '../ui/windows.js';
 import { state, getSettings, ensureRestored, writableCollections } from './store.js';
-import { useGrant, issueUvGrant, useUvGrant, RepromptAction } from './reprompt.js';
+import { useGrant, issueUvGrant, useUvGrant, dropUvGrants, RepromptAction } from './reprompt.js';
 import { confirmIdentity } from './auth.js';
 import { decryptPasskeys } from '../core/vault.js';
 import { entryMatches } from '../core/match.js';
@@ -60,6 +60,7 @@ async function passkeysFor(rpId, allow = null) {
 function finish(req, response) {
   if (!reqs.has(req.id)) return;
   reqs.delete(req.id);
+  dropUvGrants(req.id);
   clearTimeout(req.timer);
   if (req.windowId != null) chrome.windows.remove(req.windowId).catch(() => {});
   dlog('passkey', `${req.kind} finished`, { result: response.result, name: response.name ?? null });
