@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Injected on demand with chrome.scripting.executeScript. Must be self-contained (it is serialised).
+// The field classifier is also in src/content/page.js (a content script cannot import): keep both in sync.
 
 export function fillPage(expectedOrigin, username, password, totp = null, customFields = []) {
   // The tab may have navigated between the user's click and injection.
@@ -42,8 +43,10 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   const pinHint = (el) => PIN_WORDS.test(hintText(el));
   const newHint = (el) => (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('new-password') || NEW_HINT.test(hintText(el));
   const formOf = (el) => el.form ?? el.closest?.('form') ?? null; // shadow roots have no el.form
-  const primaryPassword = (el) => [...(formOf(el) ?? document).querySelectorAll('input[type=password]')]
-    .some((o) => o !== el && !pinHint(o) && !newHint(o));
+  const rootOf = (el) => formOf(el) ?? el.getRootNode?.() ?? document; // shadow root, not just the document
+  const otpish = (el) => (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('one-time-code') || OTP_WORDS.test(hintText(el));
+  const primaryPassword = (el) => [...rootOf(el).querySelectorAll('input[type=password]')]
+    .some((o) => o !== el && usable(o) && !pinHint(o) && !newHint(o) && !otpish(o));
   /** 'otp' | 'password' | 'extra' | 'username' | 'text' | null (not a field VaultConnect fills). */
   const classify = (el) => {
     const type = (el.getAttribute('type') ?? '').toLowerCase();
@@ -114,8 +117,11 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   if (pwField && password) { setValue(pwField, password); filledPw = true; }
 
   // Extra secret fields (PIN/passcode): a custom field fills the page field whose id, name, aria-label or
-  // placeholder equals its name (exact, case-insensitive, as Bitwarden matches custom fields). Only fields of the
-  // chosen password form are touched, and only the ones the classifier marked 'extra'.
+  // placeholder equals its name (exact, case-insensitive, as Bitwarden matches custom fields). Only the ones the
+  // classifier marked 'extra' are touched, and only in the chosen password's form: without that form nothing is
+  // filled (a missing form is not permission to write into every other form on the page). What this extension
+  // wrote is remembered per field, so the next fill of another login clears a stale PIN. A value the user changed
+  // in between is theirs and stays.
   const custom = Array.isArray(customFields) ? customFields : [];
   const customFor = (el) => {
     const names = [el.id, el.name, el.getAttribute('aria-label') ?? '', el.placeholder ?? '']
@@ -124,10 +130,20 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   };
   const extraFields = inputs.filter((i) => kinds.get(i) === 'extra');
   const pwScope = pwField ? formOf(pwField) : null;
-  for (const el of extraFields.filter((e) => !pwScope || formOf(e) === pwScope).slice(0, 3)) {
+  const scoped = pwScope ? extraFields.filter((e) => formOf(e) === pwScope) : [];
+  // In this extension's isolated world, not the page: survives further fills of the same document.
+  const prevFilled = globalThis.__vaultconnectFilledExtras instanceof Map ? globalThis.__vaultconnectFilledExtras : new Map();
+  const nextFilled = new Map(prevFilled);
+  for (const el of scoped.slice(0, 3)) {
     const f = customFor(el);
-    if (f?.value) { setValue(el, f.value); filledExtra = true; }
+    if (f?.value) { setValue(el, f.value); filledExtra = true; nextFilled.set(el, f.value); }
+    else if (prevFilled.has(el)) {
+      if (el.value === prevFilled.get(el)) setValue(el, ''); // still ours: a stale PIN from the previous login
+      nextFilled.delete(el); // anything else is the user's value now
+    }
   }
+  for (const el of nextFilled.keys()) if (!el.isConnected) nextFilled.delete(el);
+  globalThis.__vaultconnectFilledExtras = nextFilled;
 
   (pwField ?? userField ?? (filledOtp ? otpFields[0] : null))?.focus();
   // Found: which fields the page has (a field may be found but stay empty when the login has no value for it).

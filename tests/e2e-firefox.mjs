@@ -54,6 +54,18 @@ const srv = http.createServer((q, r) => {
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
     return;
   }
+  // A PIN-only login (no password field) stays a password; a hidden password field does not make a PIN an extra.
+  if (q.url.startsWith('/pin-only')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/hidden-primary')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px">
+      <input id=p name=passwd type=password style="display:none"></form>`);
+    return;
+  }
   // A court e-filing style login: a PIN is a second secret field next to the password, not the password.
   if (q.url.startsWith('/efile')) {
     r.end(`<!doctype html><body style="margin:40px"><form action="/x">
@@ -138,6 +150,9 @@ try {
     ['/otp-step', 'c', ['u', 'c'], ['ff-user', code]],
     ['/email-step', 'n', ['n', 'e'], ['', 'ff-user']],
     ['/otp-boxes', 'b1', ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'], [/^\d$/, /^\d$/, /^\d$/, /^\d$/, /^\d$/, /^\d$/]],
+    // A PIN-only login is still a password; an invisible password field is not a primary credential.
+    ['/pin-only', 'pin', ['u', 'pin'], ['ff-user', 'ff-pw']],
+    ['/hidden-primary', 'pin', ['u', 'pin', 'p'], ['ff-user', 'ff-pw', '']],
   ]) {
     const t = await newTab(`${base}${path}`);
     await bidi('browsingContext.activate', { context: t });

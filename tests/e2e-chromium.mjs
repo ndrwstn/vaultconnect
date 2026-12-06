@@ -109,6 +109,18 @@ const srv = http.createServer((q, r) => {
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
+  // A PIN-only login (no password field) stays a password; a hidden password field does not make a PIN an extra.
+  if (q.url.startsWith('/pin-only')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/hidden-primary')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px">
+      <input id=p name=passwd type=password style="display:none"></form>`);
+    return;
+  }
   if (q.url.startsWith('/csp')) { r.setHeader('content-security-policy', "default-src 'none'; style-src 'none'; form-action 'self'"); r.end(cspPage); return; }
   r.end(page);
 }).listen(0, '127.0.0.1');
@@ -581,6 +593,16 @@ try {
     ev = await vals();
     check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '4821', JSON.stringify({ r: r.data ?? r.error, ev }));
 
+    // Switching to a login without a custom PIN clears the PIN VaultConnect filled, but not one the user typed.
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: switching logins clears the PIN this extension filled', r.ok && ev[0] === 'key-user' && ev[2] === '', JSON.stringify(ev));
+    r = await msg(opts, 'fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('pin').value = '7777', true)`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: a PIN the user typed is not cleared', r.ok && ev[2] === '7777', JSON.stringify(ev));
+
     // The PIN is a login field, not a "new password": the menu on it offers the login, not a generated password.
     await evalIn(t, `(document.getElementById('u').value = '', document.getElementById('p').value = '', document.getElementById('pin').value = '', true)`);
     const rp = await evalIn(t, `(() => { const r = document.getElementById('pin').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
@@ -673,6 +695,9 @@ try {
     ['/amazon-email', 'ap_email', ['ap_email', 'ap-credential-autofill-hint'], ['key-user', '']],
     // Only the webauthn marker says it is the username field (no name, label or type hint).
     ['/webauthn-only', 'k', ['k'], ['key-user']],
+    // A PIN-only login is still a password; an invisible password field is not a primary credential.
+    ['/pin-only', 'pin', ['u', 'pin'], ['key-user', 'key-pw']],
+    ['/hidden-primary', 'pin', ['u', 'pin', 'p'], ['key-user', 'key-pw', '']],
   ]) {
     const t = await open(loginUrl.replace('/login', path));
     await cdp('Target.activateTarget', { targetId: t.targetId });

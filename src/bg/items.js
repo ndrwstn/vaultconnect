@@ -2,7 +2,7 @@
 // Item operations: list, view, create, edit, delete, fill, copy (organizing: organize.js).
 
 import { state, local, getAccount, getSettings, apiFor, doSync, buildIndex, writableCollections, structure } from './store.js';
-import { loginSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
+import { loginSecrets, loginFillSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
 import { entryMatches, entryMatchKind, matcherFor, displayHost, isInsecurePage } from '../core/match.js';
 import { useGrant, RepromptAction } from './reprompt.js';
 import { totpCode } from '../core/totp.js';
@@ -199,19 +199,16 @@ export async function fill({ id, confirmed = false, grant, tabId = null }) {
 /** Fill a login into one frame. `origin` is re-checked inside the page before writing. */
 export async function fillInto({ tabId, frameId, origin, id }) {
   const { c } = entry(id);
-  const s = await loginSecrets(c, state.ring);
+  const s = await loginFillSecrets(c, state.ring);
   // The current one-time code, for a code field on the page (filled only where the login matches, as the password).
   const totp = s.totp ? await totpCode(s.totp).then((t) => t.code, () => null) : null;
-  // Custom fields fill matching extra secret fields (e.g. a PIN) on the page. Hidden and text fields only, and
-  // nothing at all for items whose passwords are hidden for this user (the custom fields are secrets too).
-  const custom = c.viewPassword === false ? [] : s.fields
-    .filter((f) => (f.type === 0 || f.type === 1) && f.name && f.value)
-    .slice(0, 20)
-    .map((f) => ({ name: String(f.name).slice(0, 100), value: String(f.value).slice(0, 1024) }));
+  // Text and hidden custom fields fill matching extra secret fields (e.g. a PIN). They reach the page as stored:
+  // values and names are never truncated, and nothing at all is decrypted for items whose passwords are hidden.
+  const custom = s.fields.filter((f) => f.name && f.value);
   const [res] = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [frameId] },
     func: fillPage,
-    args: [origin, s.username, c.viewPassword === false ? null : s.password, totp, custom],
+    args: [origin, s.username, s.password, totp, custom],
   });
   const r = res?.result ?? {};
   // Which fields were filled, by name only (never values); "none" with no error: no usable field on the page.

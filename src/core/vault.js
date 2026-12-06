@@ -71,6 +71,25 @@ export async function loginSecrets(cipher, ring) {
   };
 }
 
+/**
+ * Decrypt only what a fill needs: no notes, and only the text/hidden custom fields (their type is not encrypted,
+ * so discarded ones are never decrypted). Items whose passwords are hidden for this user decrypt neither the
+ * password nor any custom field.
+ */
+export async function loginFillSecrets(cipher, ring) {
+  const key = await ring.cipherKey(cipher);
+  const l = cipher.login ?? {};
+  const hidden = cipher.viewPassword === false;
+  return {
+    username: await dec(l.username, key),
+    password: hidden ? null : await dec(l.password, key),
+    totp: await dec(l.totp, key),
+    fields: hidden ? [] : await Promise.all((cipher.fields ?? [])
+      .filter((f) => f.type === 0 || f.type === 1)
+      .map(async (f) => ({ name: await dec(f.name, key), value: await dec(f.value, key) }))),
+  };
+}
+
 // ---------- passkeys (login.fido2Credentials, Bitwarden format; every field but creationDate encrypted) ----------
 
 const PASSKEY_FIELDS = ['credentialId', 'keyType', 'keyAlgorithm', 'keyCurve', 'keyValue', 'rpId', 'rpName',

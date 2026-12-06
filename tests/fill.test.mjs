@@ -72,11 +72,13 @@ test('custom fields: text and hidden values reach the page; booleans, linked and
     { type: 2, name: await encrypt('bool', userKey), value: await encrypt('true', userKey) },
     { type: 3, name: await encrypt('linked', userKey), value: await encrypt('x', userKey) },
     { type: 1, name: await encrypt('empty', userKey), value: null },
+    { type: 0, name: await encrypt('long', userKey), value: await encrypt('x'.repeat(2000), userKey) },
   ] });
   state.index.push({ id: 'c4', uris: [{ uri: 'https://bank.com', match: null }] });
   tab = { id: 4, url: 'https://bank.com/login' };
   assert.equal((await fill({ id: 'c4' })).ok, true);
-  assert.deepEqual(lastArgs[4], [{ name: 'pin', value: '4821' }, { name: 'note', value: 'n' }]);
+  assert.deepEqual(lastArgs[4], [{ name: 'pin', value: '4821' }, { name: 'note', value: 'n' }, { name: 'long', value: 'x'.repeat(2000) }]);
+  assert.equal(lastArgs[4][2].value.length, 2000, 'custom field values are never truncated');
 });
 
 test('custom fields stay in the vault when the item hides its passwords', async () => {

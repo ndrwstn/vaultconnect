@@ -54,6 +54,7 @@
   // ---------- field classification ----------
   // Field classification, first match wins (the same rules as the Android app's FormParser): a one-time code
   // field is recognised before anything else, so it is never taken for the username ("login_otp" is a code field).
+  // The same classifier is in src/bg/fill.js (which must be self-contained): keep both in sync.
   const OTP_WORDS = /(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|one[-_ ]?time|onetime|verification[-_ ]?code|auth(entication)?[-_ ]?code|authenticator|security[-_ ]?code|sms[-_ ]?code|two[-_ ]?factor|bestätigungscode|sicherheitscode|einmal/;
   const CODE_WORD = /code|token|(^|[^a-z])pin([^a-z]|$)/;
   const NOT_CODE = /zip|post|plz|promo|coupon|voucher|gutschein|country|area|vorwahl|captcha/;
@@ -66,9 +67,18 @@
   const hintText = (el) => `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute('aria-label') ?? ''}`;
   const pinHint = (el) => PIN_WORDS.test(hintText(el).toLowerCase());
   const newHint = (el) => (el.autocomplete || '').toLowerCase().split(/\s+/).includes('new-password') || NEW_HINT.test(hintText(el));
-  const scopeOf = (el) => el.form ?? el.closest('form') ?? document;
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 10 || r.height < 8) return false;
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const cs = getComputedStyle(el);
+    return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05;
+  };
+  const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore');
+  const scopeOf = (el) => el.form ?? el.closest('form') ?? el.getRootNode?.() ?? document; // shadow root, not just the document
+  const otpish = (el) => (el.autocomplete || '').toLowerCase().split(/\s+/).includes('one-time-code') || OTP_WORDS.test(hintText(el));
   const primaryPassword = (el) => [...scopeOf(el).querySelectorAll('input[type=password]')]
-    .some((o) => o !== el && !pinHint(o) && !newHint(o));
+    .some((o) => o !== el && usable(o) && visible(o) && !pinHint(o) && !newHint(o) && !otpish(o));
   /** 'otp' | 'password' | 'extra' | 'username' | 'text' | null (not a field VaultConnect fills). */
   const classify = (el) => {
     const type = (el.getAttribute('type') ?? '').toLowerCase();
@@ -84,7 +94,6 @@
     if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
     return 'text';
   };
-  const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore');
   const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter((el) => usable(el) && classify(el) === 'password');
 
   function kindOf(el) {
