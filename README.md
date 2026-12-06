@@ -309,6 +309,9 @@ Vaultwarden server you choose.
   (downgrade protection).
 - The Vaultwarden server is trusted for organisations (organisation keys and shared items); VaultConnect does not
   attempt to detect a server that supplies incorrect organisation keys.
+- URI checksums are verified when indexing modern items (items with a per-item key); a missing checksum is
+  treated as tampering there. Legacy items without a per-item key may omit it. The checksum covers the URI text
+  only: the match mode, and whole URI-and-checksum pairs on legacy items, remain outside this integrity check.
 - Server tokens are stored encrypted with the vault key, so a copied browser profile cannot use them while
   VaultConnect is locked.
 - Items flagged "master password re-prompt" (set in the web vault) require the master password or a security key

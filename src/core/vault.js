@@ -20,6 +20,10 @@ const uriChecksum = async (uri) =>
 /** Decrypt only what search and URL matching need. */
 export async function indexEntry(cipher, ring) {
   const key = await ring.cipherKey(cipher);
+  // Modern items have a per-item key; Bitwarden clients write uriChecksum for every URI there. Treat a
+  // missing checksum as tampering for them. Legacy items without a per-item key may predate checksums.
+  // The checksum covers the URI text only: `match` and legacy whole-pair swaps remain unauthenticated.
+  const requireChecksum = !!cipher.key;
   let uriFailures = 0;
   const uris = cipher.type === CipherType.Login
     ? (await Promise.all((cipher.login?.uris ?? []).map(async (u) => {
@@ -27,6 +31,9 @@ export async function indexEntry(cipher, ring) {
         if (u.uriChecksum) {
           const checksum = await dec(u.uriChecksum, key);
           if (checksum !== await uriChecksum(uri)) { uriFailures++; return null; }
+        } else if (requireChecksum) {
+          uriFailures++;
+          return null;
         }
         return { uri, match: u.match ?? null };
       }))).filter(Boolean)

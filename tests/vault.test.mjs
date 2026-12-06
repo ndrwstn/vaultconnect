@@ -93,3 +93,14 @@ test('indexing keeps a URI without a checksum for legacy items', async () => {
   assert.deepEqual(entry.uris, [{ uri: 'https://bank.example', match: null }]);
   assert.equal(entry.uriFailures, 0);
 });
+
+test('modern items require a URI checksum', async () => {
+  const k = key();
+  const ring = { cipherKey: async () => k };
+  const cipher = { id: 'c3', type: 1, key: '2.item-key', name: await encrypt('Bank', k), login: { uris: [
+    { uri: await encrypt('https://bank.example', k), match: null },
+  ] } };
+  const entry = await indexEntry(cipher, ring);
+  assert.deepEqual(entry.uris, []);
+  assert.equal(entry.uriFailures, 1);
+});
