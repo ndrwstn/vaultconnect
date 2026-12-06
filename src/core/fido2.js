@@ -2,7 +2,9 @@
 // Passkey authenticator (WebAuthn level 3, "none" attestation, ES256 / ECDSA P-256) on WebCrypto.
 // Pure functions: no extension APIs. The caller supplies the origin it verified and the user's decision.
 
-import { suffixLike } from './match.js';
+import { validRpId } from './psl.js';
+
+export { validRpId };
 
 const te = new TextEncoder();
 
@@ -83,19 +85,6 @@ const concat = (...parts) => {
 const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 
 // ---------- WebAuthn pieces ----------
-
-/**
- * Is `rpId` valid for a page on `host`? It must be the host itself or a parent domain of it
- * (never a bare top-level domain). Origins are checked by the caller.
- */
-export function validRpId(rpId, host) {
-  if (typeof rpId !== 'string' || !rpId || rpId.length > 253) return false;
-  rpId = rpId.toLowerCase();
-  host = host.toLowerCase();
-  if (rpId === host) return true;
-  if (suffixLike(rpId)) return false; // a public suffix is not a registrable RP ID
-  return host.endsWith(`.${rpId}`) && rpId.includes('.');
-}
 
 /** clientDataJSON as the browser would build it (member order as in the spec). */
 export function clientDataJSON({ type, challenge, origin, crossOrigin = false }) {
