@@ -2,6 +2,8 @@
 // Passkey authenticator (WebAuthn level 3, "none" attestation, ES256 / ECDSA P-256) on WebCrypto.
 // Pure functions: no extension APIs. The caller supplies the origin it verified and the user's decision.
 
+import { suffixLike } from './match.js';
+
 const te = new TextEncoder();
 
 export const Flags = Object.freeze({ UP: 0x01, UV: 0x04, BE: 0x08, BS: 0x10, AT: 0x40, ED: 0x80 });
@@ -91,6 +93,7 @@ export function validRpId(rpId, host) {
   rpId = rpId.toLowerCase();
   host = host.toLowerCase();
   if (rpId === host) return true;
+  if (suffixLike(rpId)) return false; // a public suffix is not a registrable RP ID
   return host.endsWith(`.${rpId}`) && rpId.includes('.');
 }
 

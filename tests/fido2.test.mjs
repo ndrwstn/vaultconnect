@@ -48,6 +48,8 @@ test('rpId validation', () => {
   assert.ok(validRpId('example.com', 'login.example.com'));
   assert.ok(validRpId('localhost', 'localhost'));
   assert.ok(!validRpId('com', 'example.com'));
+  assert.ok(!validRpId('github.io', 'a.github.io'));
+  assert.ok(!validRpId('co.uk', 'x.co.uk'));
   assert.ok(!validRpId('ample.com', 'example.com'));
   assert.ok(!validRpId('other.com', 'example.com'));
   assert.ok(!validRpId('login.example.com', 'example.com'));
