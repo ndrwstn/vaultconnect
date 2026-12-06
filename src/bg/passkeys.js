@@ -83,7 +83,9 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   for (const r of reqs.values()) if (r.tabId === tabId && origin !== r.origin) finish(r, NotAllowed);
 });
 
-/** Parse and check a create/get request from the page. Returns null when the browser should handle it. */
+/** Parse and check a create/get request from the page. Returns null when the browser should handle it.
+ * Only userVerification: "required" asks for a fresh check. "preferred" deliberately stays UP-only:
+ * a click on an already unlocked vault is not verification, and UV is never asserted without one. */
 function parseRequest(kind, o, host) {
   const challenge = b64u(b64uField(o.challenge, 1024));
   const timeout = Math.min(MAX_TIMEOUT, Math.max(MIN_TIMEOUT, Number(o.timeout) || DEFAULT_TIMEOUT));

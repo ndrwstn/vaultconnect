@@ -201,6 +201,10 @@ dot means live sync is connected.
 - **Passkeys of a login:** the edit form lists them with account, website, creation date, key type and counter.
   The remove button marks a passkey; it is deleted with **Save** (only from the vault: remove it in the website's
   account settings as well).
+
+Websites that request user verification (`userVerification: "required"`) ask for the master password or a
+registered security key again in the passkey window. `preferred` requests use user presence only: a click on an
+already unlocked vault is not a fresh verification, so the UV flag is never asserted without one.
 - **Unlock with a security key:** Settings → *Unlock with security key* → **Add security key**. After that the
   locked popup asks for the key first; the master password always works too. In Firefox, unlocking (key or
   master password) always happens in a separate browser window, where Firefox shows its key and PIN prompt.

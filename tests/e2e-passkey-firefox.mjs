@@ -79,6 +79,12 @@ const createCall = (ch) => `navigator.credentials.create({ publicKey: {
   rp: { id: 'localhost', name: ${JSON.stringify(RP_NAME)} }, user: { id: ${bytesJs(USER_ID)}, name: 'bob@example.test', displayName: 'Bob' },
   challenge: ${bytesJs(ch)}, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } })`;
 
+const createUVCall = (ch) => `navigator.credentials.create({ publicKey: {
+  rp: { id: 'localhost', name: ${JSON.stringify(`${RP_NAME} UV`)} },
+  user: { id: ${bytesJs(b64u(Buffer.from('ff-uv-user')))}, name: 'carol@example.test', displayName: 'Carol' },
+  challenge: ${bytesJs(ch)}, pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+  authenticatorSelection: { residentKey: 'required', userVerification: 'required' } } })`;
+
 try {
   const inst = await browser.install();
   check('Firefox: extension installed', inst.id === GECKO_ID);
@@ -230,6 +236,52 @@ try {
     check('popup: after Save only the other passkey is stored', left.length === 1 && left[0].userName === 'second@example.test', JSON.stringify(left.map((x) => x.userName)));
     await start(`navigator.credentials.get({ publicKey: { challenge: ${bytesJs(challenge())}, rpId: 'localhost', allowCredentials: [{ type: 'public-key', id: ${bytesJs(cred.id)} }] } })`);
     check('removed passkey: VaultConnect no longer offers it (no window)', !(await passkeyWindow(2000)));
+  }
+
+  // ---- required user verification: wrong password, then a real confirmation ----
+  const ch5 = challenge();
+  await start(createUVCall(ch5));
+  win = await passkeyWindow();
+  check('uv required create: window asks for the master password', !!win && await evalIn(win,
+    `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
+  if (win) {
+    await evalIn(win, `(document.getElementById('uv-pw').value = 'wrong-password', document.getElementById('uv').requestSubmit(), true)`);
+    await sleep(500);
+    const wrong = await evalIn(win, `document.getElementById('err').textContent`);
+    check('uv required create: wrong password refused', /wrong master password|not the key/i.test(wrong) && await evalIn(win, `document.getElementById('choose').hidden`), wrong);
+    check('uv required create: nothing signed after wrong password', (await outcome(600)) == null);
+    await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
+    await evalIn(win, `(window.dispatchEvent(new Event('focus')), true)`).catch(() => {});
+    await waitFor(win, `!document.getElementById('choose').hidden`, 5000);
+    await waitFor(win, `!document.getElementById('ok').disabled`, 5000);
+    await evalIn(win, `document.getElementById('ok').click()`);
+  }
+  const c5 = await outcome(20000);
+  check('uv required create: page receives a credential', !!c5?.ok, c5?.err ?? '');
+  const ad5 = c5?.ok && cborDecode(Buffer.from(c5.ok.attestationObject, 'base64')).value.get('authData');
+  check('uv required create: UV flag set', ad5?.[32] === 0x5d, ad5 ? `0x${ad5[32].toString(16)}` : 'no authData');
+  if (c5?.ok) {
+    await start(`navigator.credentials.get({ publicKey: { challenge: ${bytesJs(challenge())}, rpId: 'localhost', userVerification: 'required',
+      allowCredentials: [{ type: 'public-key', id: ${bytesJs(c5.ok.id)} }] } })`);
+    win = await passkeyWindow();
+    check('uv required get: window asks for the master password', !!win && await evalIn(win,
+      `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
+    if (win) {
+      await evalIn(win, `(document.getElementById('uv-pw').value = 'wrong-password', document.getElementById('uv').requestSubmit(), true)`);
+      await sleep(500);
+      const wrong = await evalIn(win, `document.getElementById('err').textContent`);
+      check('uv required get: wrong password refused', /wrong master password|not the key/i.test(wrong) && await evalIn(win, `document.getElementById('choose').hidden`), wrong);
+      check('uv required get: nothing signed after wrong password', (await outcome(600)) == null);
+      await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
+      await evalIn(win, `(window.dispatchEvent(new Event('focus')), true)`).catch(() => {});
+      await waitFor(win, `!document.getElementById('choose').hidden`, 5000);
+      await waitFor(win, `!document.getElementById('ok').disabled`, 5000);
+      await evalIn(win, `document.getElementById('ok').click()`);
+    }
+    const g5 = await outcome(20000);
+    check('uv required get: page receives an assertion', !!g5?.ok, g5?.err ?? '');
+    const ad5g = g5?.ok && Buffer.from(g5.ok.authenticatorData, 'base64');
+    check('uv required get: UV flag set', ad5g?.[32] === 0x1d, ad5g ? `0x${ad5g[32].toString(16)}` : 'no authData');
   }
 } catch (e) {
   check('no exception', false, e.stack);

@@ -351,6 +351,11 @@ try {
   check('uv required create: window asks for the master password', !!win && await evalIn(win,
     `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
   if (win) {
+    await evalIn(win, `(document.getElementById('uv-pw').value = 'wrong-password', document.getElementById('uv').requestSubmit(), true)`);
+    await sleep(500);
+    const wrong = await evalIn(win, `document.getElementById('err').textContent`);
+    check('uv required create: wrong password refused', /wrong master password|not the key/i.test(wrong) && await evalIn(win, `document.getElementById('choose').hidden`), wrong);
+    check('uv required create: nothing signed after wrong password', (await outcome(rp, 600)) == null);
     await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
     await cdp('Target.activateTarget', { targetId: win.targetId }).catch(() => {});
     await cdp('Page.bringToFront', {}, win.sessionId).catch(() => {});
@@ -371,6 +376,11 @@ try {
     check('uv required get: window asks for the master password', !!win && await evalIn(win,
       `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
     if (win) {
+      await evalIn(win, `(document.getElementById('uv-pw').value = 'wrong-password', document.getElementById('uv').requestSubmit(), true)`);
+      await sleep(500);
+      const wrong = await evalIn(win, `document.getElementById('err').textContent`);
+      check('uv required get: wrong password refused', /wrong master password|not the key/i.test(wrong) && await evalIn(win, `document.getElementById('choose').hidden`), wrong);
+      check('uv required get: nothing signed after wrong password', (await outcome(rp, 600)) == null);
       await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
       await cdp('Target.activateTarget', { targetId: win.targetId }).catch(() => {});
       await cdp('Page.bringToFront', {}, win.sessionId).catch(() => {});
