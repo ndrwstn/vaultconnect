@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import http from 'node:http';
 import { encryptNewLogin } from '../src/core/vault.js';
+import { encrypt } from '../src/core/crypto.js';
 import { retryLogin } from './lib/ratelimit.mjs';
 import { credentials, reporter, extensionCopy, secondClient } from './lib/common.mjs';
 import { launchChromium, profileIn } from './lib/chromium.mjs';
@@ -97,6 +98,15 @@ const srv = http.createServer((q, r) => {
   if (q.url.startsWith('/email-step')) {
     r.end(`<!doctype html><body style="margin:40px"><form><input id=n name=first_name style="width:300px;height:32px">
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
+    return;
+  }
+  // A court e-filing style login: a PIN is a second secret field next to the password, not the password.
+  if (q.url.startsWith('/efile')) {
+    r.end(`<!doctype html><title>efile</title><body style="margin:40px"><form action="/x">
+      <b>Username:</b> <input id=u name=username maxlength=15 style="width:300px;height:32px"><br>
+      <b>Password:</b> <input id=p name=passwd type=password style="width:300px;height:32px"><br>
+      <b>Pin:</b> <input id=pin name=pin type=password size=6 maxlength=6 style="width:80px;height:32px"><br>
+      <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
   if (q.url.startsWith('/csp')) { r.setHeader('content-security-policy', "default-src 'none'; style-src 'none'; form-action 'self'"); r.end(cspPage); return; }
@@ -437,6 +447,16 @@ try {
   r = await msg(opts, 'save', { item: { name: 'Key test', username: 'key-user', password: 'key-pw', totp: 'JBSWY3DPEHPK3PXP', uris: [{ uri: '127.0.0.1' }], favorite: true } }); // favourite: first in the on-page list, whatever else the account holds
   if (r.ok) created.push(r.data.id);
   const keyItemId = r.data?.id;
+  // The site's extra secret field lives in a hidden custom field named after the input ("pin").
+  const ore = await otherDevice();
+  const efileId = (await ore.api.createCipher({
+    type: 1, encryptedFor: ore.userId,
+    name: await encrypt('Site e-file', ore.userKey), favorite: true,
+    login: { username: await encrypt('efile-user', ore.userKey), password: await encrypt('efile-pw', ore.userKey), uris: [{ uri: await encrypt('127.0.0.1', ore.userKey), match: null }] },
+    fields: [{ type: 1, name: await encrypt('pin', ore.userKey), value: await encrypt('4821', ore.userKey) }],
+  })).id;
+  created.push(efileId);
+  await msg(opts, 'sync');
   r = await msg(opts, 'setSettings', { settings: { keyInFields: true, savePrompt: true } });
   check('on-page features enabled (script registered)', r.ok && r.data.onPageActive === true, JSON.stringify(r.data ?? r.error));
 
@@ -541,6 +561,53 @@ try {
   check('keyboard: list opened and entry chosen by the page, user presses Enter: nothing filled', v[0] === '' && v[1] === '', JSON.stringify(v));
   v = await keyboardFill('/jack-transform', [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['Enter', false, 200]]);
   check('keyboard: list moved out of view by the page: nothing filled', v[0] === '' && v[1] === '', JSON.stringify(v));
+
+  // Extra secret field (court e-filing PIN): filled from the hidden custom field by name, never taken for the
+  // password, and never the target of "Generate strong password".
+  {
+    const t = await open(loginUrl.replace('/login', '/efile'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    const vals = () => evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('pin').value]`);
+    let ev = await vals();
+    check('extra field: page starts empty', ev.join('|') === '||', JSON.stringify(ev));
+
+    // A login without a custom field for the PIN still fills username and password, and does not fail.
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: no matching custom field, the PIN stays empty', r.ok && ev[0] === 'key-user' && ev[1] === 'key-pw' && ev[2] === '', JSON.stringify({ r: r.data ?? r.error, ev }));
+
+    r = await msg(opts, 'fill', { id: efileId });
+    ev = await vals();
+    check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '4821', JSON.stringify({ r: r.data ?? r.error, ev }));
+
+    // The PIN is a login field, not a "new password": the menu on it offers the login, not a generated password.
+    await evalIn(t, `(document.getElementById('u').value = '', document.getElementById('p').value = '', document.getElementById('pin').value = '', true)`);
+    const rp = await evalIn(t, `(() => { const r = document.getElementById('pin').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: rp.left + 10, y: rp.top + rp.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 600));
+    const vk = { ArrowDown: 40, Enter: 13 };
+    for (const [key, alt, waitBefore] of [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['ArrowDown', false, 200], ['Enter', false, 200]]) {
+      await new Promise((res) => setTimeout(res, waitBefore));
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0, ...(key === 'Enter' ? { text: '\r' } : {}) }, t.sessionId);
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0 }, t.sessionId);
+    }
+    await new Promise((res) => setTimeout(res, 800));
+    ev = await vals();
+    check('extra field: the key menu on the PIN fills the login instead of a generated password', ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '4821', JSON.stringify(ev));
+
+    // Save prompt: the PIN typed on the page is not the password VaultConnect offers to store.
+    await evalIn(t, `(document.getElementById('p').value = 'efile-pw-2', document.getElementById('pin').value = '9999', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 1200));
+    r = await msg(opts, 'pending');
+    check('extra field: save prompt offers the changed password', r.data?.kind === 'update' && r.data.id === efileId, JSON.stringify(r.data ?? r.error));
+    const d = await msg(opts, 'pendingDraft', { token: r.data?.token });
+    check('extra field: the draft password is the password field, not the PIN', d.data?.password === 'efile-pw-2', JSON.stringify(d.data ?? d.error));
+    await msg(opts, 'pendingDismiss', { token: r.data?.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
 
   // On-page key on an item that asks for the master password again: nothing is filled in the page; VaultConnect's
   // popup opens, asks, and then fills the page the key was used on.
@@ -776,7 +843,7 @@ try {
   const expected = ['POST /identity/accounts/prelogin', 'POST /identity/connect/token', 'GET /api/sync', 'connected (handshake ok)', 'notification SyncCipherCreate', 'popup → unlock', 'auto-lock'.slice(0, 0) + 'locked', 'page:matches', 'save offer pending'];
   const missing = expected.filter((x) => !logText.includes(x));
   check('debug log records requests, sync, live sync, messages, lock and on-page events', missing.length === 0, missing.length ? `missing: ${missing.join(', ')}` : `${r.data.entries.length} entries`);
-  const secrets = { password, email, accessToken: accessToken.slice(0, 40), 'key-pw': 'key-pw', 'key-user': 'key-user', 'brand-new-pw': 'brand-new-pw', 'Key test': 'Key test', 'org-pw': 'org-pw', Hello: '"Hello' };
+  const secrets = { password, email, accessToken: accessToken.slice(0, 40), 'key-pw': 'key-pw', 'key-user': 'key-user', 'brand-new-pw': 'brand-new-pw', 'Key test': 'Key test', 'org-pw': 'org-pw', 'pin-4821': '4821', Hello: '"Hello' };
   const leaked = Object.entries(secrets).filter(([, v]) => v && logText.includes(v)).map(([k]) => k);
   check('debug log contains no passwords, usernames, item names, email or tokens', leaked.length === 0, leaked.length ? `LEAKED: ${leaked.join(', ')}` : 'clean');
   if (process.env.VAULTCONNECT_SCREENSHOT) {

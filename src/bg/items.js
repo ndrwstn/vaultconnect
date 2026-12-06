@@ -202,15 +202,21 @@ export async function fillInto({ tabId, frameId, origin, id }) {
   const s = await loginSecrets(c, state.ring);
   // The current one-time code, for a code field on the page (filled only where the login matches, as the password).
   const totp = s.totp ? await totpCode(s.totp).then((t) => t.code, () => null) : null;
+  // Custom fields fill matching extra secret fields (e.g. a PIN) on the page. Hidden and text fields only, and
+  // nothing at all for items whose passwords are hidden for this user (the custom fields are secrets too).
+  const custom = c.viewPassword === false ? [] : s.fields
+    .filter((f) => (f.type === 0 || f.type === 1) && f.name && f.value)
+    .slice(0, 20)
+    .map((f) => ({ name: String(f.name).slice(0, 100), value: String(f.value).slice(0, 1024) }));
   const [res] = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [frameId] },
     func: fillPage,
-    args: [origin, s.username, c.viewPassword === false ? null : s.password, totp],
+    args: [origin, s.username, c.viewPassword === false ? null : s.password, totp, custom],
   });
   const r = res?.result ?? {};
   // Which fields were filled, by name only (never values); "none" with no error: no usable field on the page.
-  const filled = [r.user && 'username field', r.password && 'password field', r.otp && 'code field'].filter(Boolean);
-  const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.otp && 'code field'].filter(Boolean);
+  const filled = [r.user && 'username field', r.password && 'password field', r.extra && 'extra field', r.otp && 'code field'].filter(Boolean);
+  const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.extra && 'extra field', r.found?.otp && 'code field'].filter(Boolean);
   // What the login lacks for the fields the page has (no values: only which parts are empty).
   const missing = [r.found?.user && !s.username && 'username', r.found?.password && !s.password && 'password',
     r.found?.otp && !s.totp && 'TOTP secret'].filter(Boolean);
@@ -218,7 +224,7 @@ export async function fillInto({ tabId, frameId, origin, id }) {
     found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
     ...(r.seen ? { fields: r.seen, iframes: r.frames, topFrame: r.top } : {}), ...(res?.result === undefined ? { injected: 'no result' } : {}) });
   if (r.error) throw new Error(r.error);
-  if (!r.user && !r.password && !r.otp) {
+  if (!r.user && !r.password && !r.otp && !r.extra) {
     if (missing.length) throw new Error(`This login has no ${missing.join(' or ')} for the fields on this page`);
     throw new Error('No login fields found on this page');
   }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Injected on demand with chrome.scripting.executeScript. Must be self-contained (it is serialised).
 
-export function fillPage(expectedOrigin, username, password, totp = null) {
+export function fillPage(expectedOrigin, username, password, totp = null, customFields = []) {
   // The tab may have navigated between the user's click and injection.
   if (location.origin !== expectedOrigin) return { error: 'Page changed, fill aborted' };
 
@@ -33,7 +33,18 @@ export function fillPage(expectedOrigin, username, password, totp = null) {
   const CODE_WORD = /code|token|(^|[^a-z])pin([^a-z]|$)/;
   const NOT_CODE = /zip|post|plz|promo|coupon|voucher|gutschein|country|area|vorwahl|captcha/;
   const USER_WORDS = /user|e-?mail|(^|[^a-z])mail([^a-z]|$)|login|account|ident|benutzer|anmelde|kennung/;
-  /** 'otp' | 'password' | 'username' | 'text' | null (not a field VaultConnect fills). */
+  // An extra secret field (PIN, passcode) next to the password is not the password: it is never chosen as the
+  // password, generated into or captured as one. "New password"/confirmation fields stay passwords, and a form
+  // whose only password field is called "pin" (e.g. online banking) stays a password field too.
+  const NEW_HINT = /new|confirm|repeat|register|signup|sign-up|create|neu|wiederhol/i;
+  const PIN_WORDS = /(^|[^a-z])(pin|pincode|pin[-_ ]?code|passcode|pass[-_ ]?code)([^a-z]|$)/;
+  const hintText = (el) => `${el.name} ${el.id} ${el.getAttribute('aria-label') ?? ''} ${el.placeholder ?? ''}`.toLowerCase();
+  const pinHint = (el) => PIN_WORDS.test(hintText(el));
+  const newHint = (el) => (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('new-password') || NEW_HINT.test(hintText(el));
+  const formOf = (el) => el.form ?? el.closest?.('form') ?? null; // shadow roots have no el.form
+  const primaryPassword = (el) => [...(formOf(el) ?? document).querySelectorAll('input[type=password]')]
+    .some((o) => o !== el && !pinHint(o) && !newHint(o));
+  /** 'otp' | 'password' | 'extra' | 'username' | 'text' | null (not a field VaultConnect fills). */
   const classify = (el) => {
     const type = (el.getAttribute('type') ?? '').toLowerCase();
     const ac = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
@@ -42,7 +53,7 @@ export function fillPage(expectedOrigin, username, password, totp = null) {
     const maxLen = el.maxLength > 0 ? el.maxLength : 0;
     if (ac.includes('one-time-code') || OTP_WORDS.test(words)) return 'otp';
     if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
-    if (type === 'password') return 'password';
+    if (type === 'password') return pinHint(el) && !newHint(el) && primaryPassword(el) ? 'extra' : 'password';
     if (!['text', 'email', 'tel', ''].includes(type)) return null;
     // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
     if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
@@ -98,13 +109,31 @@ export function fillPage(expectedOrigin, username, password, totp = null) {
     filledOtp = true;
   }
 
-  let filledUser = false, filledPw = false;
+  let filledUser = false, filledPw = false, filledExtra = false;
   if (userField && username) { setValue(userField, username); filledUser = true; }
   if (pwField && password) { setValue(pwField, password); filledPw = true; }
+
+  // Extra secret fields (PIN/passcode): a custom field fills the page field whose id, name, aria-label or
+  // placeholder equals its name (exact, case-insensitive, as Bitwarden matches custom fields). Only fields of the
+  // chosen password form are touched, and only the ones the classifier marked 'extra'.
+  const custom = Array.isArray(customFields) ? customFields : [];
+  const customFor = (el) => {
+    const names = [el.id, el.name, el.getAttribute('aria-label') ?? '', el.placeholder ?? '']
+      .filter((v) => typeof v === 'string' && v !== '').map((v) => v.trim().toLowerCase());
+    return custom.find((f) => f?.name && names.includes(String(f.name).trim().toLowerCase())) ?? null;
+  };
+  const extraFields = inputs.filter((i) => kinds.get(i) === 'extra');
+  const pwScope = pwField ? formOf(pwField) : null;
+  for (const el of extraFields.filter((e) => !pwScope || formOf(e) === pwScope).slice(0, 3)) {
+    const f = customFor(el);
+    if (f?.value) { setValue(el, f.value); filledExtra = true; }
+  }
+
   (pwField ?? userField ?? (filledOtp ? otpFields[0] : null))?.focus();
   // Found: which fields the page has (a field may be found but stay empty when the login has no value for it).
-  const r = { user: filledUser, password: filledPw, otp: filledOtp, found: { user: !!userField, password: !!pwField, otp: otpFields.length > 0 } };
-  if (!filledUser && !filledPw && !filledOtp) {
+  const r = { user: filledUser, password: filledPw, otp: filledOtp, extra: filledExtra,
+    found: { user: !!userField, password: !!pwField, otp: otpFields.length > 0, extra: extraFields.length > 0 } };
+  if (!filledUser && !filledPw && !filledOtp && !filledExtra) {
     // Nothing filled: what the page had, for the debug log (type / kind / why skipped), and where it was.
     r.seen = all.filter((el) => !['hidden', 'submit', 'button', 'checkbox', 'radio', 'image', 'reset', 'file'].includes((el.getAttribute('type') ?? '').toLowerCase()))
       .slice(0, 12).map((el) => `${(el.getAttribute('type') || 'text').toLowerCase()}/${classify(el) ?? '-'}/${skipped(el)}`);

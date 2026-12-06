@@ -4,6 +4,7 @@
 import http from 'node:http';
 import { argon2Sync, createHash } from 'node:crypto';
 import { encryptNewLogin } from '../src/core/vault.js';
+import { encrypt } from '../src/core/crypto.js';
 import { retryLogin } from './lib/ratelimit.mjs';
 import { credentials, reporter, sleep, extensionCopy, secondClient } from './lib/common.mjs';
 import { launchFirefox } from './lib/firefox.mjs';
@@ -51,6 +52,15 @@ const srv = http.createServer((q, r) => {
   if (q.url.startsWith('/email-step')) {
     r.end(`<!doctype html><body style="margin:40px"><form><input id=n name=first_name style="width:300px;height:32px">
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
+    return;
+  }
+  // A court e-filing style login: a PIN is a second secret field next to the password, not the password.
+  if (q.url.startsWith('/efile')) {
+    r.end(`<!doctype html><body style="margin:40px"><form action="/x">
+      <b>Username:</b> <input id=u name=username maxlength=15 style="width:300px;height:32px"><br>
+      <b>Password:</b> <input id=p name=passwd type=password style="width:300px;height:32px"><br>
+      <b>Pin:</b> <input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px"><br>
+      <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
   r.end(`<!doctype html><body style="margin:40px">${form}`);
@@ -175,6 +185,29 @@ try {
   for (let i = 0; i < 24 && !seen; i++) { await sleep(250); seen = (await msg('list')).data.items.some((x) => x.id === liveId); }
   check('live sync: item from another device appears', seen);
 
+  // A login with a hidden custom field "pin" (court e-filing style): the extra field is not the password.
+  const efileId = (await other.api.createCipher({
+    type: 1, encryptedFor: other.userId,
+    name: await encrypt('Site e-file', other.userKey),
+    login: { username: await encrypt('efile-user', other.userKey), password: await encrypt('efile-pw', other.userKey), uris: [{ uri: await encrypt('127.0.0.1', other.userKey), match: null }] },
+    fields: [{ type: 1, name: await encrypt('pin', other.userKey), value: await encrypt('4821', other.userKey) }],
+  })).id;
+  created.push(efileId);
+  await msg('sync');
+  {
+    const t = await newTab(`${base}/efile`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(300);
+    const vals = () => evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('pin').value]`);
+    r = await msg('fill', { id: efileId });
+    let ev = await vals();
+    check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '4821', JSON.stringify({ r: r.data ?? r.error, ev }));
+    r = await msg('fill', { id: itemId });
+    ev = await vals();
+    check('extra field: no matching custom field, the PIN stays empty', r.ok && ev[0] === 'ff-user' && ev[1] === 'ff-pw-2' && ev[2] === '', JSON.stringify({ r: r.data ?? r.error, ev }));
+    await bidi('browsingContext.close', { context: t });
+  }
+
   // Clipboard: copied value is cleared after the delay (background page path)
   await msg('setSettings', { settings: { clipboardSeconds: 10 } });
   await evalIn(opts, `navigator.clipboard.writeText('vaultconnect-clipboard-test')`);
@@ -259,6 +292,22 @@ try {
     await o.api.deleteCipherPermanently(rp.id).catch(() => {});
     await msg('sync');
   }
+  // Save prompt on the e-filing form: the PIN typed on the page is not the password offered for storage.
+  {
+    const t = await newTab(`${base}/efile`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(400);
+    await msg('fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('p').value = 'efile-pw-2', document.getElementById('pin').value = '9999', document.getElementById('p').focus(), true)`);
+    await bidi('input.performActions', { context: t, actions: [{ type: 'key', id: 'kbd', actions: [{ type: 'keyDown', value: '\uE007' }, { type: 'keyUp', value: '\uE007' }] }] });
+    await sleep(1200);
+    r = await msg('pending');
+    check('save prompt: PIN form offers the changed password', r.data?.kind === 'update' && r.data.id === efileId, JSON.stringify(r.data ?? r.error));
+    const d = await msg('pendingDraft', { token: r.data?.token });
+    check('save prompt: the draft password is the password field, not the PIN', d.data?.password === 'efile-pw-2', JSON.stringify(d.data ?? d.error));
+    await msg('pendingDismiss', { token: r.data?.token });
+    await bidi('browsingContext.close', { context: t });
+  }
   // Save prompt: a changed password is offered as an update; the popup acts only on the entry it showed.
   {
     const t = await newTab(`${base}/login`);
@@ -293,7 +342,7 @@ try {
   check('server tokens stored encrypted', accessToken.length > 40 && !(await evalIn(opts, `chrome.storage.local.get(null).then((l) => JSON.stringify(l))`)).includes(accessToken.slice(0, 40)));
   r = await msg('debugLog');
   const logText = JSON.stringify(r.data?.entries ?? []);
-  const leaked = [password, email, accessToken.slice(0, 40), 'ff-pw', 'ff-user', 'FF key test'].filter((x) => x && logText.includes(x));
+  const leaked = [password, email, accessToken.slice(0, 40), 'ff-pw', 'ff-user', 'FF key test', '4821'].filter((x) => x && logText.includes(x));
   check('debug log has entries and no secrets', r.data.entries.length > 20 && leaked.length === 0, leaked.length ? `LEAKED ${leaked.length}` : `${r.data.entries.length} entries`);
 
   // Locked and the password is not at hand: log out from the locked view (first click asks). The locked popup

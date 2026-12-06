@@ -65,6 +65,44 @@ test('a login with a TOTP secret hands the current one-time code to the page, on
   assert.equal(lastArgs[3], null);
 });
 
+test('custom fields: text and hidden values reach the page; booleans, linked and empty ones do not', async () => {
+  state.ciphers.set('c4', { id: 'c4', type: 1, login: { username: await encrypt('carol', userKey), password: await encrypt('pw4', userKey) }, fields: [
+    { type: 1, name: await encrypt('pin', userKey), value: await encrypt('4821', userKey) },
+    { type: 0, name: await encrypt('note', userKey), value: await encrypt('n', userKey) },
+    { type: 2, name: await encrypt('bool', userKey), value: await encrypt('true', userKey) },
+    { type: 3, name: await encrypt('linked', userKey), value: await encrypt('x', userKey) },
+    { type: 1, name: await encrypt('empty', userKey), value: null },
+  ] });
+  state.index.push({ id: 'c4', uris: [{ uri: 'https://bank.com', match: null }] });
+  tab = { id: 4, url: 'https://bank.com/login' };
+  assert.equal((await fill({ id: 'c4' })).ok, true);
+  assert.deepEqual(lastArgs[4], [{ name: 'pin', value: '4821' }, { name: 'note', value: 'n' }]);
+});
+
+test('custom fields stay in the vault when the item hides its passwords', async () => {
+  state.ciphers.set('c5', { id: 'c5', type: 1, viewPassword: false, login: { username: await encrypt('dave', userKey), password: await encrypt('pw5', userKey) }, fields: [
+    { type: 1, name: await encrypt('pin', userKey), value: await encrypt('9999', userKey) },
+  ] });
+  state.index.push({ id: 'c5', uris: [{ uri: 'https://bank.com', match: null }] });
+  tab = { id: 5, url: 'https://bank.com/login' };
+  assert.equal((await fill({ id: 'c5' })).ok, true);
+  assert.deepEqual(lastArgs[4], []);
+  assert.equal(lastArgs[2], null);
+});
+
+test('an extra field counts as filled, with or without a matching custom field', async () => {
+  tab = { id: 6, url: 'https://bank.com/login' };
+  nextResult = { user: true, password: true, extra: true, found: { user: true, password: true, extra: true } };
+  let r = await fill({ id: 'c4' });
+  assert.equal(r.ok, true);
+  assert.equal(r.extra, true);
+  nextResult = { user: true, password: true, extra: false, found: { user: true, password: true, extra: true } };
+  r = await fill({ id: 'c4' });
+  assert.equal(r.ok, true, 'a PIN field without a custom field is not an error');
+  assert.equal(r.extra, false);
+  nextResult = null;
+});
+
 test('a username field on the page but no username in the login: the error says so', async () => {
   state.ciphers.set('c3', { id: 'c3', type: 1, login: { password: await encrypt('pw3', userKey) } });
   state.index.push({ id: 'c3', uris: [{ uri: 'https://bank.com', match: null }] });

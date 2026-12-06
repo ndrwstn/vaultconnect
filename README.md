@@ -27,7 +27,7 @@ pages unless an on-page feature is explicitly enabled.
 
 | | |
 |---|---|
-| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. A one-time code field gets the login's current TOTP code (also split one-digit fields). |
+| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. A one-time code field gets the login's current TOTP code (also split one-digit fields); a second secret field on the form (a PIN) gets the login's text or hidden custom field with the same name. |
 | **Fast startup** | The popup loads about 35 KB of its own script. No script is injected into websites unless an on-page feature is enabled. |
 | **Live sync** | Changes made on other devices appear in the browser within seconds. |
 | **Organisations** | Organisations and collections, with read-only and hidden-password permissions enforced. |
@@ -258,7 +258,7 @@ No timings were measured, so the figures describe how much code is loaded, not r
 |---|---|---|
 | Servers | Bitwarden cloud, self-hosted Bitwarden, Vaultwarden | built and tested for Vaultwarden (1.37); Bitwarden servers speak the same API and will most probably work, but are untested |
 | Item types | logins, cards, identities, notes, SSH keys and newer types | logins only; other types are left untouched on the server and not shown |
-| Login fields | all, including custom fields and attachments | name, username, password, TOTP, URIs, notes, favourite; folder, owner and collections in the settings' Organize tab; custom fields, attachments and unknown fields are preserved but not editable |
+| Login fields | all, including custom fields and attachments | name, username, password, TOTP, URIs, notes, favourite; folder, owner and collections in the settings' Organize tab; text and hidden custom fields fill matching extra fields (for example a PIN) but are not editable here; attachments and unknown fields are preserved |
 | Organisations | full, including policies and enterprise features | collections with read-only / hidden-password permissions; moving personal items in; moving out (to personal or another organisation) as copy and delete, after an explicit confirmation; no policies |
 | Folders | create, rename, delete, move | the same (Organize tab) |
 | Encryption formats | AES-CBC-HMAC (type 2), RSA (3/4), and the new "V2" format (type 7, XChaCha20-Poly1305) | types 2 and 3/4; V2 accounts are detected and refused |

@@ -58,7 +58,18 @@
   const CODE_WORD = /code|token|(^|[^a-z])pin([^a-z]|$)/;
   const NOT_CODE = /zip|post|plz|promo|coupon|voucher|gutschein|country|area|vorwahl|captcha/;
   const USER_WORDS = /user|e-?mail|(^|[^a-z])mail([^a-z]|$)|login|account|ident|benutzer|anmelde|kennung/;
-  /** 'otp' | 'password' | 'username' | 'text' | null (not a field VaultConnect fills). */
+  // An extra secret field (PIN, passcode) next to the password is not the password: it is never chosen as the
+  // password, generated into or captured as one. "New password"/confirmation fields stay passwords, and a form
+  // whose only password field is called "pin" (e.g. online banking) stays a password field too.
+  const NEW_HINT = /new|confirm|repeat|register|signup|sign-up|create|neu|wiederhol/i;
+  const PIN_WORDS = /(^|[^a-z])(pin|pincode|pin[-_ ]?code|passcode|pass[-_ ]?code)([^a-z]|$)/;
+  const hintText = (el) => `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute('aria-label') ?? ''}`;
+  const pinHint = (el) => PIN_WORDS.test(hintText(el).toLowerCase());
+  const newHint = (el) => (el.autocomplete || '').toLowerCase().split(/\s+/).includes('new-password') || NEW_HINT.test(hintText(el));
+  const scopeOf = (el) => el.form ?? el.closest('form') ?? document;
+  const primaryPassword = (el) => [...scopeOf(el).querySelectorAll('input[type=password]')]
+    .some((o) => o !== el && !pinHint(o) && !newHint(o));
+  /** 'otp' | 'password' | 'extra' | 'username' | 'text' | null (not a field VaultConnect fills). */
   const classify = (el) => {
     const type = (el.getAttribute('type') ?? '').toLowerCase();
     const ac = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
@@ -67,16 +78,13 @@
     const maxLen = el.maxLength > 0 ? el.maxLength : 0;
     if (ac.includes('one-time-code') || OTP_WORDS.test(words)) return 'otp';
     if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
-    if (type === 'password') return 'password';
+    if (type === 'password') return pinHint(el) && !newHint(el) && primaryPassword(el) ? 'extra' : 'password';
     if (!['text', 'email', 'tel', ''].includes(type)) return null;
     // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
     if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
     return 'text';
   };
-  const NEW_HINT = /new|confirm|repeat|register|signup|sign-up|create|neu|wiederhol/i;
   const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore');
-  const hintText = (el) => `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute('aria-label') ?? ''}`;
-  const scopeOf = (el) => el.form ?? el.closest('form') ?? document;
   const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter((el) => usable(el) && classify(el) === 'password');
 
   function kindOf(el) {
@@ -85,12 +93,14 @@
     if (k === 'password') {
       const ac = (el.autocomplete || '').toLowerCase();
       if (ac === 'current-password') return 'login';
-      if (ac === 'new-password' || NEW_HINT.test(hintText(el)) || pwFields(scopeOf(el)).length >= 2) return 'new';
+      if (newHint(el) || pwFields(scopeOf(el)).length >= 2) return 'new';
       return 'login';
     }
     // A username or email field, also alone (the first step of multi-step logins); a one-time code field gets the
     // login's current code.
     if (k === 'otp') return 'otp';
+    // An extra secret field (PIN): the key offers logins that match, so their custom fields can fill it.
+    if (k === 'extra') return 'login';
     return k === 'username' ? 'login' : null;
   }
 
