@@ -142,6 +142,8 @@ const created = [];
 const otherDevice = secondClient({ server, email, password }, 'vaultconnect-ff-other');
 
 try {
+  const click = (context, x, y) => bidi('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
+    { type: 'pointerMove', x: Math.round(x), y: Math.round(y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
   const inst = await browser.install();
   check('Firefox: extension installed', inst.id === GECKO_ID, inst.id);
   check('settings page opened after install', !!inst.opts);
@@ -264,7 +266,7 @@ try {
     type: 1, encryptedFor: other.userId,
     name: await encrypt('Site e-file', other.userKey),
     login: { username: await encrypt('efile-user', other.userKey), password: await encrypt('efile-pw', other.userKey), uris: [{ uri: await encrypt('127.0.0.1', other.userKey), match: null }] },
-    fields: [{ type: 1, name: await encrypt('pin', other.userKey), value: await encrypt('4821', other.userKey) }],
+    fields: [{ type: 1, name: await encrypt('pin', other.userKey), value: await encrypt('907413', other.userKey) }],
   })).id;
   created.push(efileId);
   await msg('sync');
@@ -275,7 +277,7 @@ try {
     const vals = () => evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('pin').value]`);
     r = await msg('fill', { id: efileId });
     let ev = await vals();
-    check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '4821', JSON.stringify({ r: r.data ?? r.error, ev }));
+    check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '907413', JSON.stringify({ r: r.data ?? r.error, ev }));
     r = await msg('fill', { id: itemId });
     ev = await vals();
     check('extra field: no matching custom field, the PIN stays empty', r.ok && ev[0] === 'ff-user' && ev[1] === 'ff-pw-2' && ev[2] === '', JSON.stringify({ r: r.data ?? r.error, ev }));
@@ -319,11 +321,11 @@ try {
     await evalIn(t, `document.getElementById('pin2').focus()`);
     r = await msg('fill', { id: efileId });
     const got = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
-    check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, got }));
+    check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|907413', JSON.stringify({ r: r.data ?? r.error, got }));
     await evalIn(t, `(document.getElementById('u2').focus(), document.getElementById('u2').value = '', document.getElementById('p2').value = '', document.getElementById('pin2').value = '', true)`);
     r = await msg('fill', { id: efileId });
     const userGot = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
-    check('two forms: a focused username selects its form too', r.ok && userGot.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, userGot }));
+    check('two forms: a focused username selects its form too', r.ok && userGot.join('|') === '|||efile-user|efile-pw|907413', JSON.stringify({ r: r.data ?? r.error, userGot }));
     await bidi('browsingContext.close', { context: t });
   }
   {
@@ -373,8 +375,6 @@ try {
   // On-page key + clickjacking protection (Firefox has no IntersectionObserver v2)
   r = await msg('setSettings', { settings: { keyInFields: true, savePrompt: true } });
   check('on-page script registered', r.data?.onPageActive === true, JSON.stringify({ active: r.data?.onPageActive, granted: r.data?.onPageGranted }));
-  const click = (context, x, y) => bidi('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
-    { type: 'pointerMove', x: Math.round(x), y: Math.round(y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
   async function tryKeyFill(path, waitAfterOpen) {
     const t = await newTab(`${base}${path}`);
     await bidi('browsingContext.activate', { context: t });
@@ -494,7 +494,7 @@ try {
   check('server tokens stored encrypted', accessToken.length > 40 && !(await evalIn(opts, `chrome.storage.local.get(null).then((l) => JSON.stringify(l))`)).includes(accessToken.slice(0, 40)));
   r = await msg('debugLog');
   const logText = JSON.stringify(r.data?.entries ?? []);
-  const leaked = [password, email, accessToken.slice(0, 40), 'ff-pw', 'ff-user', 'FF key test', '4821'].filter((x) => x && logText.includes(x));
+  const leaked = [password, email, accessToken.slice(0, 40), 'ff-pw', 'ff-user', 'FF key test', '907413'].filter((x) => x && logText.includes(x));
   check('debug log has entries and no secrets', r.data.entries.length > 20 && leaked.length === 0, leaked.length ? `LEAKED ${leaked.length}` : `${r.data.entries.length} entries`);
 
   // Locked and the password is not at hand: log out from the locked view (first click asks). The locked popup

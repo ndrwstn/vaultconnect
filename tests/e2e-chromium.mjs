@@ -228,6 +228,10 @@ try {
   const t0 = Date.now();
   r = await retryLogin(() => msg(opts, 'login', { server, email, password }));
   check('login + sync', r.ok && r.data.ok, r.ok ? `${r.data.items} logins, ${Date.now() - t0} ms` : r.error);
+  // The debug log is a ring buffer (500 entries): assert the login requests now, before the suite evicts them.
+  const earlyLog = (await msg(opts, 'debugLog')).data?.entries ?? [];
+  const earlyMissing = ['POST /identity/accounts/prelogin', 'POST /identity/connect/token'].filter((x) => !JSON.stringify(earlyLog).includes(x));
+  check('debug log records the login requests', earlyMissing.length === 0, earlyMissing.join(', ') || `${earlyLog.length} entries`);
 
   r = await msg(opts, 'status');
   check('status: unlocked', r.ok && r.data.unlocked);
@@ -527,7 +531,7 @@ try {
     type: 1, encryptedFor: ore.userId,
     name: await encrypt('Site e-file', ore.userKey), favorite: true,
     login: { username: await encrypt('efile-user', ore.userKey), password: await encrypt('efile-pw', ore.userKey), uris: [{ uri: await encrypt('127.0.0.1', ore.userKey), match: null }] },
-    fields: [{ type: 1, name: await encrypt('pin', ore.userKey), value: await encrypt('4821', ore.userKey) }],
+    fields: [{ type: 1, name: await encrypt('pin', ore.userKey), value: await encrypt('907413', ore.userKey) }],
   })).id;
   created.push(efileId);
   await msg(opts, 'sync');
@@ -653,7 +657,7 @@ try {
 
     r = await msg(opts, 'fill', { id: efileId });
     ev = await vals();
-    check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '4821', JSON.stringify({ r: r.data ?? r.error, ev }));
+    check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '907413', JSON.stringify({ r: r.data ?? r.error, ev }));
 
     // Switching to a login without a custom PIN clears the PIN VaultConnect filled, but not one the user typed.
     r = await msg(opts, 'fill', { id: keyItemId });
@@ -686,7 +690,7 @@ try {
     }
     await new Promise((res) => setTimeout(res, 800));
     ev = await vals();
-    check('extra field: the key menu on the PIN fills the login instead of a generated password', ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '4821', JSON.stringify(ev));
+    check('extra field: the key menu on the PIN fills the login instead of a generated password', ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '907413', JSON.stringify(ev));
 
     // Save prompt: the PIN typed on the page is not the password VaultConnect offers to store.
     await evalIn(t, `(document.getElementById('p').value = 'efile-pw-2', document.getElementById('pin').value = '9999', true)`);
@@ -742,11 +746,11 @@ try {
     await evalIn(t, `document.getElementById('pin2').focus()`);
     r = await msg(opts, 'fill', { id: efileId });
     const got = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
-    check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, got }));
+    check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|907413', JSON.stringify({ r: r.data ?? r.error, got }));
     await evalIn(t, `(document.getElementById('u2').focus(), document.getElementById('u2').value = '', document.getElementById('p2').value = '', document.getElementById('pin2').value = '', true)`);
     r = await msg(opts, 'fill', { id: efileId });
     const userGot = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
-    check('two forms: a focused username selects its form too', r.ok && userGot.join('|') === '|||efile-user|efile-pw|4821', JSON.stringify({ r: r.data ?? r.error, userGot }));
+    check('two forms: a focused username selects its form too', r.ok && userGot.join('|') === '|||efile-user|efile-pw|907413', JSON.stringify({ r: r.data ?? r.error, userGot }));
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
@@ -1063,10 +1067,10 @@ try {
   const accessToken = (await decryptTokens())?.accessToken ?? '';
   r = await msg(opts, 'debugLog');
   const logText = JSON.stringify(r.data?.entries ?? []);
-  const expected = ['POST /identity/accounts/prelogin', 'POST /identity/connect/token', 'GET /api/sync', 'connected (handshake ok)', 'notification SyncCipherCreate', 'popup → unlock', 'auto-lock'.slice(0, 0) + 'locked', 'page:matches', 'save offer pending'];
+  const expected = ['GET /api/sync', 'connected (handshake ok)', 'notification SyncCipherCreate', 'popup → unlock', 'auto-lock'.slice(0, 0) + 'locked', 'page:matches', 'save offer pending'];
   const missing = expected.filter((x) => !logText.includes(x));
   check('debug log records requests, sync, live sync, messages, lock and on-page events', missing.length === 0, missing.length ? `missing: ${missing.join(', ')}` : `${r.data.entries.length} entries`);
-  const secrets = { password, email, accessToken: accessToken.slice(0, 40), 'key-pw': 'key-pw', 'key-user': 'key-user', 'brand-new-pw': 'brand-new-pw', 'Key test': 'Key test', 'org-pw': 'org-pw', 'pin-4821': '4821', Hello: '"Hello' };
+  const secrets = { password, email, accessToken: accessToken.slice(0, 40), 'key-pw': 'key-pw', 'key-user': 'key-user', 'brand-new-pw': 'brand-new-pw', 'Key test': 'Key test', 'org-pw': 'org-pw', 'pin-907413': '907413', Hello: '"Hello' };
   const leaked = Object.entries(secrets).filter(([, v]) => v && logText.includes(v)).map(([k]) => k);
   check('debug log contains no passwords, usernames, item names, email or tokens', leaked.length === 0, leaked.length ? `LEAKED: ${leaked.join(', ')}` : 'clean');
   if (process.env.VAULTCONNECT_SCREENSHOT) {
