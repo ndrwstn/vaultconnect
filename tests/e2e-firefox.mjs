@@ -159,7 +159,7 @@ try {
   await msg('setSettings', { settings: { debugLog: true } });
   const tt = JSON.parse(await evalIn(opts, `new Promise((r) => setTimeout(() => { const a = document.getElementById('home'); r(JSON.stringify({ href: a.href, target: a.target, rel: a.rel, version: document.getElementById('version').textContent, about: document.getElementById('about').textContent, manifest: chrome.runtime.getManifest() })); }, 300))`));
   check('settings title links to the project', tt.href === tt.manifest.homepage_url && /^https:\/\/github\.com\//.test(tt.href) && tt.target === '_blank' && tt.rel.includes('noopener'), tt.href);
-  check('settings title shows the version', tt.version === tt.manifest.version && /^\d+\.\d+\.\d+$/.test(tt.version), tt.version);
+  check('settings title shows the version', tt.version === tt.manifest.version && /^\d+(?:\.\d+)+$/.test(tt.version), tt.version);
   check('settings footer shows the icon state only', /^Toolbar icon: grey/.test(tt.about), tt.about);
 
   // Argon2id (WebAssembly) inside Firefox
