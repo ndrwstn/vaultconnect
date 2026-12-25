@@ -92,6 +92,8 @@
               homepage = "https://github.com/mrwiora/vaultconnect";
               license = lib.licenses.agpl3Plus;
               platforms = lib.platforms.all;
+              # Home Manager reads this when validating profile extensions.
+              mozPermissions = manifest.permissions;
             };
           };
 
@@ -212,8 +214,9 @@
       checks = forAllSystems (pkgs: (perSystem pkgs).checks);
       formatter = forAllSystems (pkgs: (perSystem pkgs).formatter);
 
-      # Installs the extension into home-manager managed LibreWolf profiles and,
-      # optionally, writes managed settings (chrome.storage.managed) for it.
+      # Installs the extension into home-manager managed Firefox-family profiles
+      # (Firefox, LibreWolf or Floorp) and, optionally, writes managed settings
+      # (chrome.storage.managed) for them.
       homeModules.default =
         {
           config,
@@ -224,19 +227,200 @@
         let
           cfg = config.vaultconnect;
           defaultPackage = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
-          # Home Manager wraps LibreWolf (and applies policies) only when it installs the package itself.
-          wrapped = config.programs.librewolf.package != null;
-          method =
+          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+
+          # Each supported browser carries the Home Manager option path and the
+          # per-user managed-storage directory its Gecko build reads.
+          targets = {
+            firefox = {
+              optionPath = [
+                "programs"
+                "firefox"
+              ];
+              managedStorageDir =
+                if isDarwin then
+                  "Library/Application Support/Mozilla/ManagedStorage"
+                else
+                  ".mozilla/managed-storage";
+            };
+            librewolf = {
+              optionPath = [
+                "programs"
+                "librewolf"
+              ];
+              managedStorageDir =
+                if isDarwin then
+                  "Library/Application Support/LibreWolf/ManagedStorage"
+                else
+                  ".librewolf/managed-storage";
+              globalSettings = true;
+            };
+            floorp = {
+              optionPath = [
+                "programs"
+                "floorp"
+              ];
+              managedStorageDir =
+                if isDarwin then "Library/Application Support/Floorp/ManagedStorage" else ".floorp/managed-storage";
+            };
+          };
+
+          browserNames = builtins.attrNames targets;
+          browserExists = name: browserConfig name != { };
+          browserConfig = name: lib.attrByPath targets.${name}.optionPath { } config;
+          browserEnabled = name: (browserConfig name).enable or false;
+          selectedBrowsers =
+            if cfg.browsers != [ ] then cfg.browsers else builtins.filter browserEnabled browserNames;
+
+          # Home Manager wraps a browser (and applies policies) only when it
+          # installs the package itself.
+          wrapped =
+            name:
+            let
+              package = (browserConfig name).package or null;
+            in
+            package != null;
+          methodFor =
+            name:
             if cfg.installMethod != "auto" then
               cfg.installMethod
-            else if wrapped then
+            else if wrapped name then
               "policy"
             else
               "profile";
+          hasGlobalSettings = name: targets.${name}.globalSettings or false;
+
+          managedData =
+            if cfg.managed == null then { } else lib.filterAttrs (_: value: value != null) cfg.managed;
+          managedManifest = builtins.toJSON {
+            name = extid;
+            description = "VaultConnect managed settings";
+            type = "storage";
+            data = managedData;
+          };
+
+          targetConfig =
+            name:
+            let
+              target = targets.${name};
+              optionPath = target.optionPath;
+              method = methodFor name;
+              globalSettings = hasGlobalSettings name;
+              profileSettings =
+                lib.optionalAttrs (method == "profile" && !globalSettings) {
+                  "extensions.autoDisableScopes" = 14;
+                }
+                // lib.optionalAttrs (cfg.allowUnsigned && method == "profile" && !globalSettings) {
+                  "xpinstall.signatures.required" = false;
+                };
+            in
+            lib.mkIf (cfg.install && builtins.elem name selectedBrowsers && browserExists name) (
+              lib.mkMerge (
+                [
+                  (lib.mkIf (method == "policy") (
+                    lib.setAttrByPath
+                      (
+                        optionPath
+                        ++ [
+                          "policies"
+                          "ExtensionSettings"
+                          extid
+                        ]
+                      )
+                      {
+                        installation_mode = "force_installed";
+                        install_url = "file://${cfg.package}/vaultconnect.xpi";
+                      }
+                  ))
+
+                  # Firefox/Floorp have no top-level settings option; apply the
+                  # preference through the policy when Home Manager wraps them.
+                  (lib.mkIf (cfg.allowUnsigned && !globalSettings && method == "policy") (
+                    lib.setAttrByPath (
+                      optionPath
+                      ++ [
+                        "policies"
+                        "Preferences"
+                        "xpinstall.signatures.required"
+                      ]
+                    ) false
+                  ))
+
+                  (lib.mkIf (method == "profile") (
+                    lib.setAttrByPath (optionPath ++ [ "profiles" ]) (
+                      lib.genAttrs cfg.profiles (
+                        _:
+                        {
+                          extensions.packages = [ cfg.package ];
+                        }
+                        // lib.optionalAttrs (profileSettings != { }) { settings = profileSettings; }
+                      )
+                    )
+                  ))
+
+                  (lib.mkIf (cfg.managed != null) (
+                    lib.mkMerge [
+                      {
+                        home.file."${target.managedStorageDir}/${extid}.json".text = managedManifest;
+                      }
+                      # The enforced variant when Home Manager wraps the browser;
+                      # the 3rdparty policy wins over the per-user manifest.
+                      # Ignored with programs.<browser>.package = null.
+                      (lib.setAttrByPath
+                        (
+                          optionPath
+                          ++ [
+                            "policies"
+                            "3rdparty"
+                          ]
+                        )
+                        {
+                          Extensions.${extid} = managedData;
+                        }
+                      )
+                    ]
+                  ))
+                ]
+                ++ lib.optionals globalSettings [
+                  (lib.mkIf (method == "profile") (
+                    lib.setAttrByPath (
+                      optionPath
+                      ++ [
+                        "settings"
+                        "extensions.autoDisableScopes"
+                      ]
+                    ) 14
+                  ))
+
+                  # Signature checks only have to be off while the XPI is unsigned.
+                  (lib.mkIf cfg.allowUnsigned (
+                    lib.setAttrByPath (
+                      optionPath
+                      ++ [
+                        "settings"
+                        "xpinstall.signatures.required"
+                      ]
+                    ) false
+                  ))
+                ]
+              )
+            );
         in
         {
           options.vaultconnect = {
-            install = lib.mkEnableOption "the VaultConnect extension for LibreWolf";
+            install = lib.mkEnableOption "the VaultConnect extension for the selected Firefox-family browsers";
+
+            browsers = lib.mkOption {
+              type = lib.types.listOf (lib.types.enum browserNames);
+              default = [ ];
+              example = [ "firefox" ];
+              description = ''
+                Firefox-family browsers to install into. Each name refers to its
+                Home Manager module (`programs.<name>`; floorp is only available
+                on Home Manager versions that provide it). When empty, every
+                supported browser with `programs.<name>.enable = true` is used.
+              '';
+            };
 
             package = lib.mkOption {
               type = lib.types.package;
@@ -257,6 +441,8 @@
                 Disable the browser's add-on signature requirement so the unsigned
                 XPI from this flake loads. This applies to the whole browser, not
                 only VaultConnect; prefer a signed XPI for shared or production use.
+                Stock Firefox release builds ignore xpinstall.signatures.required,
+                so they need a signed XPI or a build that allows unsigned add-ons.
               '';
             };
 
@@ -314,7 +500,7 @@
               );
               default = null;
               description = ''
-                Managed settings written for the extension. Changes need a LibreWolf
+                Managed settings written for the extension. Changes need a browser
                 restart (Firefox reads managed storage at start-up). Requires
                 vaultconnect.install = true.
               '';
@@ -330,21 +516,22 @@
               description = ''
                 How the extension is installed.
                 - policy: enterprise policy ExtensionSettings (force_installed, the XPI from
-                  the Nix store). Needs Home Manager to wrap LibreWolf
-                  (programs.librewolf.package != null). No sideloading preference is changed,
+                  the Nix store). Needs Home Manager to wrap the selected browser
+                  (`programs.<name>.package != null`). No sideloading preference is changed,
                   and the user cannot remove the extension.
                 - profile: the XPI in each profile's extensions directory. Sideloaded add-ons
                   stay disabled until confirmed unless their scope is auto-enabled, so
                   extensions.autoDisableScopes is set to 14: only the profile scope (1) is
                   enabled without asking; user, application and system scopes still ask.
-                - auto: policy when Home Manager wraps LibreWolf, else profile.
+                - auto: policy when Home Manager wraps the selected browser, else profile.
+                  Resolved separately for each selected browser.
               '';
             };
 
             profiles = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = [ "default" ];
-              description = "LibreWolf profiles that receive the VaultConnect extension (installMethod = profile).";
+              description = "Profiles of each selected browser that receive the VaultConnect extension (installMethod = profile).";
             };
           };
 
@@ -355,85 +542,51 @@
                   assertion = cfg.managed == null || cfg.install;
                   message = "vaultconnect.managed requires vaultconnect.install = true.";
                 }
-              ];
+                {
+                  assertion = !cfg.install || selectedBrowsers != [ ];
+                  message = ''
+                    vaultconnect.install requires at least one enabled supported Firefox-family
+                    browser (programs.firefox, programs.librewolf or programs.floorp), or
+                    vaultconnect.browsers set explicitly.
+                  '';
+                }
+              ]
+              ++ lib.concatMap (name: [
+                {
+                  assertion = !cfg.install || !(builtins.elem name selectedBrowsers) || browserExists name;
+                  message = "vaultconnect.browsers includes \"${name}\", but Home Manager does not provide programs.${name}.";
+                }
+                {
+                  assertion = !cfg.install || !(builtins.elem name selectedBrowsers) || browserEnabled name;
+                  message = "vaultconnect.install requires programs.${name}.enable = true (or remove \"${name}\" from vaultconnect.browsers).";
+                }
+                {
+                  assertion =
+                    !cfg.install
+                    || !(builtins.elem name selectedBrowsers)
+                    || methodFor name != "policy"
+                    || wrapped name;
+                  message = "vaultconnect.installMethod = \"policy\" requires Home Manager to wrap ${name} (programs.${name}.package != null).";
+                }
+              ]) browserNames;
             }
 
             (lib.mkIf cfg.install (
               lib.mkMerge [
                 {
-                  assertions = [
-                    {
-                      assertion = config.programs.librewolf.enable;
-                      message = "vaultconnect.install requires programs.librewolf.enable = true (it manages LibreWolf profiles).";
-                    }
-                    {
-                      assertion = method != "policy" || wrapped;
-                      message = "vaultconnect.installMethod = \"policy\" requires Home Manager to wrap LibreWolf (programs.librewolf.package != null).";
-                    }
-                  ];
+                  warnings =
+                    lib.optional (!cfg.allowUnsigned && cfg.package.drvPath == defaultPackage.drvPath)
+                      "VaultConnect: allowUnsigned = false but the default XPI is unsigned; set allowUnsigned = true or provide a signed vaultconnect.package."
+                    ++ lib.optionals cfg.allowUnsigned [
+                      "VaultConnect: allowUnsigned = true disables add-on signature checks for the configured browser profiles; prefer a signed XPI."
+                    ]
+                    ++ lib.optionals (cfg.allowUnsigned && builtins.elem "firefox" selectedBrowsers) [
+                      "VaultConnect: stock Firefox release builds ignore xpinstall.signatures.required; use a signed vaultconnect.package or a build that allows unsigned add-ons."
+                    ];
                 }
 
-                (lib.mkIf (!cfg.allowUnsigned && cfg.package.drvPath == defaultPackage.drvPath) {
-                  warnings = [
-                    "VaultConnect: allowUnsigned = false but the default XPI is unsigned; set allowUnsigned = true or provide a signed vaultconnect.package."
-                  ];
-                })
-
-                # Signature checks only have to be off while the XPI is unsigned.
-                (lib.mkIf cfg.allowUnsigned {
-                  warnings = [
-                    "VaultConnect: allowUnsigned = true disables add-on signature checks for the whole LibreWolf profile; prefer a signed XPI."
-                  ];
-                  programs.librewolf.settings."xpinstall.signatures.required" = false;
-                })
-
-                (lib.mkIf (method == "policy") {
-                  programs.librewolf.policies.ExtensionSettings.${extid} = {
-                    installation_mode = "force_installed";
-                    install_url = "file://${cfg.package}/vaultconnect.xpi";
-                  };
-                })
-
-                (lib.mkIf (method == "profile") {
-                  # Only the profile scope (1) is enabled without asking: Firefox's default is 15 (all
-                  # scopes ask); 0 would silently enable add-ons dropped into any scope.
-                  programs.librewolf.settings."extensions.autoDisableScopes" = 14;
-                  programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
-                    extensions.packages = [ cfg.package ];
-                  });
-                })
+                (lib.mkMerge (map targetConfig browserNames))
               ]
-            ))
-
-            (lib.mkIf (cfg.install && cfg.managed != null) (
-              let
-                data = lib.filterAttrs (_: value: value != null) cfg.managed;
-                # Per-user managed-storage manifest: works with a system-wide LibreWolf
-                # (programs.librewolf.package = null). LibreWolf reads native manifests
-                # from its own directories, not Firefox's ~/.mozilla.
-                manifestPath =
-                  if pkgs.stdenv.hostPlatform.isDarwin then
-                    "Library/Application Support/LibreWolf/ManagedStorage/${extid}.json"
-                  else
-                    ".librewolf/managed-storage/${extid}.json";
-              in
-              {
-                home.file.${manifestPath}.text = builtins.toJSON {
-                  name = extid;
-                  description = "VaultConnect managed settings";
-                  type = "storage";
-                  data = data;
-                };
-
-                # The enforced variant when Home Manager wraps LibreWolf itself; the
-                # 3rdparty policy wins over the per-user manifest. Ignored with
-                # programs.librewolf.package = null.
-                programs.librewolf.policies."3rdparty" = {
-                  Extensions = {
-                    ${extid} = data;
-                  };
-                };
-              }
             ))
           ];
         };
