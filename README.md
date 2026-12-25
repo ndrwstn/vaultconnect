@@ -65,7 +65,7 @@ This writes `dist/vaultconnect-<version>-chrome.zip` and `dist/vaultconnect-<ver
 folder is cleared first). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
 `package.json` the same (three-part, e.g. `0.1.0`).
 
-**Nix** (flake, XPI for Firefox/LibreWolf, Node 24 in the build):
+**Nix** (flake, XPI for Firefox-family browsers, Node 24 in the build):
 
 ```
 nix build .#vaultconnect-xpi      # XPI at $out/vaultconnect.xpi, extid attribute
@@ -80,22 +80,26 @@ inputs.vaultconnect.url = "path:/path/to/vaultconnect"; # or github:<fork>/vault
 inputs.vaultconnect.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
-With home-manager, the module installs the XPI into LibreWolf (plus disables signature checks while the XPI is
-unsigned). `vaultconnect.installMethod` chooses how:
+With home-manager, the module installs the XPI into the enabled Firefox-family browser(s) — Firefox, LibreWolf
+and Floorp, as provided by Home Manager/nixpkgs — and disables signature checks while the XPI is unsigned.
+`vaultconnect.browsers` selects the browsers; when empty (the default), every supported browser with
+`programs.<name>.enable = true` is used. `vaultconnect.installMethod` chooses how, resolved separately for each
+selected browser:
 
-- `policy` (default when home-manager installs LibreWolf itself): the enterprise policy `ExtensionSettings`
+- `policy` (default when home-manager installs the browser itself): the enterprise policy `ExtensionSettings`
   force-installs the XPI from the Nix store. No sideloading preference is changed; the user cannot remove it.
-- `profile` (default with `programs.librewolf.package = null`): the XPI goes into each profile's `extensions/`
+- `profile` (default with `programs.<browser>.package = null`): the XPI goes into each profile's `extensions/`
   directory, and `extensions.autoDisableScopes = 14` enables only that profile scope without asking. Add-ons placed
   in the user, application or system scope still need the user's confirmation (`0` would enable all of them).
 
 ```nix
 imports = [ inputs.vaultconnect.homeModules.default ];
 
-programs.librewolf.enable = true;
-programs.librewolf.package = null; # keep a LibreWolf installed elsewhere (then: installMethod "profile")
+programs.firefox.enable = true;    # also programs.librewolf or programs.floorp
+programs.firefox.package = null;   # keep a browser installed elsewhere (then: installMethod "profile")
+vaultconnect.browsers = [ "firefox" ]; # optional: default uses every enabled supported browser
 vaultconnect.install = true;       # profiles: vaultconnect.profiles = [ "default" ];
-vaultconnect.allowUnsigned = true; # this XPI is unsigned: disables signature checks browser-wide
+vaultconnect.allowUnsigned = true; # this XPI is unsigned: disables signature checks in managed profiles
 ```
 
 `vaultconnect.install` installs the extension. Its settings come from the settings page, or from
@@ -103,10 +107,12 @@ vaultconnect.allowUnsigned = true; # this XPI is unsigned: disables signature ch
 never configured through Nix.
 
 The flake builds an unsigned XPI, so it needs `vaultconnect.allowUnsigned = true;`; that switches off add-on
-signature checks for the whole browser, not only for VaultConnect. Prefer a signed build via
-`vaultconnect.package` (or your own policy/signing flow) when sharing the module.
-Existing configurations that relied on the previous default must add `vaultconnect.allowUnsigned = true;`;
-the module warns when the default unsigned XPI is used with signature checks left on.
+signature checks for the selected browser, not only for VaultConnect. Stock Firefox release builds ignore
+`xpinstall.signatures.required`, so they need a signed `vaultconnect.package` or a build that allows unsigned
+add-ons (LibreWolf and Firefox Developer Edition do). Prefer a signed build via `vaultconnect.package` (or your own
+policy/signing flow) when sharing the module. Existing configurations that relied on the previous default must add
+`vaultconnect.allowUnsigned = true;`; the module warns when the default unsigned XPI is used with signature checks
+left on.
 
 Without home-manager, use
 `${inputs.vaultconnect.packages.${system}.vaultconnect-xpi}/vaultconnect.xpi` and install it yourself, for example
@@ -119,8 +125,9 @@ The extension reads policy values at start-up. Managed settings are enforced (re
 `blockedHosts` is added to the user's own list instead of replacing it. Values are never secrets: server,
 email and non-secret preferences only.
 
-Home-manager writes a per-user managed-storage manifest (`~/Library/Application Support/LibreWolf/ManagedStorage/`
-on macOS, `~/.librewolf/managed-storage/` on Linux) and the `3rdparty` policy when it wraps LibreWolf itself:
+Home-manager writes a per-user managed-storage manifest (Firefox: `~/Library/Application Support/Mozilla/ManagedStorage/`
+on macOS and `~/.mozilla/managed-storage/` on Linux; LibreWolf and Floorp use the same layout with
+`LibreWolf`/`.librewolf` and `Floorp`/`.floorp`) and the `3rdparty` policy when it wraps the selected browser:
 
 ```nix
 vaultconnect.managed = {
@@ -132,13 +139,13 @@ vaultconnect.managed = {
 ```
 
 Supported keys: `server`, `email`, `lockMinutes` (0–1440), `clipboardSeconds` (0–3600), `liveSync`, `debugLog`,
-`preferKeyUnlock`, `unlockOnStartup`, `blockedHosts`. Restart LibreWolf after a change (Firefox reads managed
+`preferKeyUnlock`, `unlockOnStartup`, `blockedHosts`. Restart the browser after a change (Firefox reads managed
 storage at start-up). `blockedHosts` is a union: policy entries cannot be removed in the settings page, and the
 user's own entries survive removing the policy.
 
 The per-user manifest is owned by the user (any program running as the user can change it, so it is a convenience,
 not a security boundary); the `3rdparty` policy is the enforced variant for managed installs.
-With `programs.librewolf.package = null` only the manifest is read: the policy is ignored. The extension never
+With `programs.<browser>.package = null` only the manifest is read: the policy is ignored. The extension never
 writes managed values, so removing the policy restores the user's own settings.
 
 While the browser gives no definitive answer (managed storage still starting, or a read fails), new logins
@@ -439,7 +446,7 @@ flowchart LR
 ```
 vaultconnect/
 ├── README.md  AGENTS.md  LICENSE
-├── flake.nix            Nix package: XPI for LibreWolf and Chrome zip; Node 24, no npm
+├── flake.nix            Nix package: XPI for Firefox-family browsers and Chrome zip; Node 24, no npm
 ├── managed-schema.json  managed-storage policy schema (Chrome validates it; Firefox ignores it)
 ├── manifest.json        one manifest for Chrome and Firefox (each ignores the other's keys)
 ├── _locales/<lang>/     all UI text (browser i18n)
