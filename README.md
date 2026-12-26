@@ -63,7 +63,7 @@ node tools/build.mjs
 
 This writes `dist/vaultconnect-<version>-chrome.zip` and `dist/vaultconnect-<version>-firefox.xpi` (the `dist/`
 folder is cleared first). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
-`package.json` the same (three-part, e.g. `0.1.0`).
+`package.json` the same (three-part, e.g. `0.1.0`; fork builds may add a fourth component, e.g. `0.2.0.1`).
 
 **Nix** (flake, XPI for Firefox-family browsers, Node 24 in the build):
 
