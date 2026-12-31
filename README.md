@@ -64,7 +64,7 @@ node tools/build.mjs
 This writes `dist/vaultconnect-<version>-chrome.zip`, `dist/vaultconnect-<version>-firefox.xpi` and
 `dist/SHA256SUMS` (the `dist/` folder is cleared first; the build fails if a file named in `manifest.json` is
 missing from a package). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
-`package.json` the same (three-part, e.g. `0.1.0`; fork builds may add a fourth component, e.g. `0.2.0.1`).
+`package.json` the same (three-part, e.g. `0.1.0`; fork builds may add a fourth component, e.g. `0.2.0.2`).
 
 **Nix** (flake, XPI for Firefox-family browsers, Node 24 in the build):
 
