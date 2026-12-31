@@ -9,6 +9,7 @@ import { encrypt } from '../src/core/crypto.js';
 import { retryLogin } from './lib/ratelimit.mjs';
 import { credentials, reporter, extensionCopy, secondClient } from './lib/common.mjs';
 import { launchChromium, profileIn } from './lib/chromium.mjs';
+import { leakProbeScenario, probePage } from './lib/leak-probe-scenario.mjs';
 
 const { server, email, password } = credentials();
 const { check, finish } = reporter();
@@ -35,6 +36,7 @@ const srv = http.createServer((q, r) => {
   if (sentPw && !sentPw.startsWith('wrong')) { r.end('<!doctype html><title>signed in</title><body>Signed in'); return; }
   const form = `<form action="/x"><input id=u name=username autocomplete=username style="width:300px;height:32px">
     <br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px"></form>`;
+  if (q.url.startsWith('/leak-probe')) { r.end(probePage(form)); return; }
   // A sign-in step sliding in (as Microsoft's sign-in does) whose code field is focused while it still moves and
   // widens once its styles apply.
   if (q.url.startsWith('/otp-slide')) {
@@ -1097,6 +1099,19 @@ try {
   const upd = await msg(opts, 'pendingUpdate', { token: again.data?.token }); // the user looks again and confirms what is shown now
   r = await msg(opts, 'secret', { id: keyItemId, field: 'password' });
   check('save prompt: update applied (the entry shown)', r.data?.value === 'swapped-by-page', JSON.stringify({ pending: again.data ?? again.error, update: upd.error ?? upd.data, now: r.data?.value }).slice(0, 300));
+
+  // "1Leak": a page must not get an oracle for saved values from the on-page UI, with features off or all on.
+  await leakProbeScenario({
+    check, saved: 'key-user', label: 'Chromium', restore: { keyInFields: false, savePrompt: false, passkeys: false },
+    driver: {
+      async open(path) { const t = await open(loginUrl.replace('/login', path)); await cdp('Target.activateTarget', { targetId: t.targetId }); return t; },
+      evalIn,
+      async click(t, x, y) { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, t.sessionId); },
+      close: (t) => cdp('Target.closeTarget', { targetId: t.targetId }),
+      sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+      async setSettings(settings) { const x = await msg(opts, 'setSettings', { settings }); if (!x.ok) throw new Error(x.error); },
+    },
+  });
   r = await msg(opts, 'setSettings', { settings: { keyInFields: false, savePrompt: false } });
   check('on-page features off again (script unregistered)', r.ok && r.data.onPageActive === false);
 

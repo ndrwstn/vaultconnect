@@ -1,0 +1,80 @@
+---
+name: Release
+
+# A version tag (0.2.0 or v0.2.0) becomes a GitHub Release with the unsigned
+# packages from tools/build.mjs and their checksums. A release made by hand on
+# GitHub (which creates its tag) gets the packages added; for a tag that has a
+# release without packages already, run the workflow by hand with that tag.
+"on":
+  push:
+    tags: ["v[0-9]*", "[0-9]*"]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (0.2.0 or v0.2.0)
+        required: true
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.event.release.tag_name || github.ref_name }}
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ github.event.inputs.tag || github.event.release.tag_name || github.ref_name }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Tag matches manifest.json
+        id: version
+        env:
+          TAG: ${{ github.event.inputs.tag || github.event.release.tag_name || github.ref_name }}
+        run: |
+          case "$TAG" in v[0-9]*|[0-9]*) ;; *) echo "::error::$TAG is not a version tag"; exit 1 ;; esac
+          manifest=$(node -p "require('./manifest.json').version")
+          package=$(node -p "require('./package.json').version")
+          if [ "${TAG#v}" != "$manifest" ]; then
+            echo "::error::Tag $TAG does not match manifest.json version $manifest"
+            exit 1
+          fi
+          if [ "$package" != "$manifest" ]; then
+            echo "::error::package.json version $package differs from manifest.json $manifest"
+            exit 1
+          fi
+          echo "version=$manifest" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests
+        run: node --test
+
+      - name: Package
+        run: |
+          node tools/build.mjs
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Create the release or add the packages to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          files=("dist/vaultconnect-$VERSION-chrome.zip" "dist/vaultconnect-$VERSION-firefox.xpi" dist/SHA256SUMS)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "VaultConnect $VERSION" \
+              --verify-tag --generate-notes "${files[@]}"
+          fi

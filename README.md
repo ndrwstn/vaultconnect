@@ -10,16 +10,16 @@
 </p>
 
 <p align="center">
-  Chrome · Chromium · Firefox &nbsp;|&nbsp; 160 KB package &nbsp;|&nbsp; no framework, one dependency &nbsp;|&nbsp; AGPL-3.0<br>
+  Chrome · Chromium · Firefox &nbsp;|&nbsp; package under 500 KB &nbsp;|&nbsp; no framework, one dependency &nbsp;|&nbsp; AGPL-3.0<br>
   <a href="https://github.com/mrwiora/vaultconnect">github.com/mrwiora/vaultconnect</a>
 </p>
 
 ---
 
 VaultConnect is a browser extension for Vaultwarden that focuses on the everyday tasks of a password manager:
-finding a login, filling it and saving new or changed credentials. It is designed for a small footprint and a
-minimal attack surface: no framework, a single vendored dependency, no decrypted data on disk and no scripts in web
-pages unless an on-page feature is explicitly enabled.
+finding a login, filling it and saving new or changed credentials. It is designed for a small footprint (the
+package stays under 500 KB) and a minimal attack surface: no framework, a single vendored dependency, no decrypted
+data on disk and no scripts in web pages unless an on-page feature is explicitly enabled.
 
 > VaultConnect is an independent project and is not affiliated with Bitwarden, Inc. or the Vaultwarden project.
 
@@ -61,8 +61,9 @@ From source (no build step: this folder is the extension, for both browsers):
 node tools/build.mjs
 ```
 
-This writes `dist/vaultconnect-<version>-chrome.zip` and `dist/vaultconnect-<version>-firefox.xpi` (the `dist/`
-folder is cleared first). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
+This writes `dist/vaultconnect-<version>-chrome.zip`, `dist/vaultconnect-<version>-firefox.xpi` and
+`dist/SHA256SUMS` (the `dist/` folder is cleared first; the build fails if a file named in `manifest.json` is
+missing from a package). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
 `package.json` the same (three-part, e.g. `0.1.0`; fork builds may add a fourth component, e.g. `0.2.0.1`).
 
 **Nix** (flake, XPI for Firefox-family browsers, Node 24 in the build):
@@ -327,7 +328,7 @@ No timings were measured, so the figures describe how much code is loaded, not r
 | JavaScript | 17.9 MB | 0.32 MB |
 | WebAssembly | 16.7 MB | embedded in hash-wasm's 30 KB |
 | Translations | 20.8 MB, 64 languages | 26 KB, English |
-| Package | – | 160 KB |
+| Package | – | 160 KB (0.2.0: 244 KB, of which 51 KB is the Public Suffix List; the budget is under 500 KB) |
 
 **Performance** (what has to load; not timed)
 
@@ -510,7 +511,10 @@ vaultconnect/
 **③ `src/content/`**: `passkey-page.js` runs in the page's world and hands `navigator.credentials` requests to
 `passkey-bridge.js` (isolated world), which forwards them to the background; anything VaultConnect declines goes to
 the browser unchanged. `page.js` (on-page key): closed Shadow DOM; the key follows its field and is shown only while the field rests (a moving field hides it and closes the list); clickjacking checks with IntersectionObserver v2 (Chrome),
-`checkVisibility`, `elementFromPoint` and top-layer/element-order checks (both browsers).
+`checkVisibility`, `elementFromPoint` and top-layer/element-order checks (both browsers). The page cannot open the
+list (real clicks and keys only), and the list does not filter by what is typed in the field, so nothing a page can
+measure depends on the field's value: no oracle for saved values as in "1Leak" (Terra Security, December 2026;
+`tests/lib/leak-probe-scenario.mjs`, both browsers, with the on-page features off and all on).
 
 **④ Pages**: plain HTML/CSS, SVG icons inline in `ui/icons.js`, text via `chrome.i18n`, messages to the
 background via `runtime.sendMessage` (`ui/msg.js`). `ui/windows.js` opens every VaultConnect window (page and size in one
@@ -615,6 +619,25 @@ twin) adds a temporary security key to the account and removes it again; on a re
 the account already has keys.
 
 </details>
+
+### Releases
+
+Raise `version` in `manifest.json` and `package.json`, merge, then push a tag `X.Y.Z` (or `vX.Y.Z`) that matches
+it, or create the release with that new tag on GitHub ("Draft a new release"):
+
+```
+git tag 0.2.0 && git push origin 0.2.0
+```
+
+A release created on GitHub gets the packages added to it. For a tag whose release exists without packages
+already, run the workflow by hand: Actions → Release → "Run workflow" with the tag.
+
+`.github/workflows/release.yml` then checks that the tag (without `v`) equals `manifest.json`'s version (and
+`package.json`'s), runs `node --test` (not the Docker end-to-end suites), builds with `node tools/build.mjs` and
+creates the GitHub Release with generated notes (or adds to the existing one) three files: the Chromium zip, the Firefox XPI and
+`SHA256SUMS`. The packages are unsigned and are not uploaded to any store. The job uses only `actions/checkout`
+and `actions/setup-node` (pinned to commit SHAs), the preinstalled `gh` and the built-in `GITHUB_TOKEN` with
+`contents: write`.
 
 ## Licence
 

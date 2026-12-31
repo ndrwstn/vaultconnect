@@ -1,10 +1,11 @@
-// Packages the extension for the stores: dist/vaultconnect-<version>-chrome.zip and -firefox.xpi, straight from the
-// sources (no copied folders). The project folder itself loads in both browsers (one manifest.json for both);
+// Packages the extension for the stores: dist/vaultconnect-<version>-chrome.zip and -firefox.xpi plus SHA256SUMS,
+// straight from the sources (no copied folders). The project folder itself loads in both browsers (one manifest.json for both);
 // each package gets that manifest without the other browser's keys. No dependencies.
 // Usage: node tools/build.mjs
 import { readFile, writeFile, rm, mkdir, readdir, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { deflateRawSync, crc32 } from 'node:zlib';
+import { createHash } from 'node:crypto';
 
 const root = new URL('..', import.meta.url).pathname;
 const dist = join(root, 'dist');
@@ -31,6 +32,21 @@ function firefoxManifest() {
   delete m.background.service_worker;
   m.permissions = m.permissions.filter((p) => p !== 'offscreen'); // Firefox: the background clears the clipboard
   return m;
+}
+
+/** Every file a manifest points to; a package without one of them would not load. */
+function referencedFiles(m) {
+  const refs = [
+    ...Object.values(m.icons ?? {}),
+    ...Object.values(m.action?.default_icon ?? {}),
+    m.action?.default_popup,
+    m.background?.service_worker,
+    ...(m.background?.scripts ?? []),
+    m.options_ui?.page,
+    m.storage?.managed_schema,
+    m.default_locale && `_locales/${m.default_locale}/messages.json`,
+  ];
+  return refs.filter(Boolean);
 }
 
 async function walk(dir) {
@@ -84,9 +100,16 @@ const packages = [
   ['chrome', chromeManifest(), 'zip', files],
   ['firefox', firefoxManifest(), 'xpi', files.filter((f) => !f.name.startsWith('src/offscreen/'))], // Chrome only
 ];
+const sums = [];
 for (const [target, manifest, ext, entries] of packages) {
+  const names = new Set(entries.map((e) => e.name));
+  const missing = referencedFiles(manifest).filter((f) => !names.has(f));
+  if (missing.length) throw new Error(`${target}: manifest.json references missing files: ${missing.join(', ')}`);
   const pkg = join(dist, `vaultconnect-${base.version}-${target}.${ext}`);
   const data = zip([{ name: 'manifest.json', data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) }, ...entries]);
   await writeFile(pkg, data);
+  sums.push(`${createHash('sha256').update(data).digest('hex')}  ${relative(dist, pkg)}\n`);
   console.log(`${target.padEnd(8)} ${relative(root, pkg)}  ${(data.length / 1024).toFixed(0)} KB`);
 }
+await writeFile(join(dist, 'SHA256SUMS'), sums.join(''));
+console.log(`checksums dist/SHA256SUMS`);

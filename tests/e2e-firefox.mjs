@@ -8,6 +8,7 @@ import { encrypt } from '../src/core/crypto.js';
 import { retryLogin } from './lib/ratelimit.mjs';
 import { credentials, reporter, sleep, extensionCopy, secondClient } from './lib/common.mjs';
 import { launchFirefox } from './lib/firefox.mjs';
+import { leakProbeScenario, probePage } from './lib/leak-probe-scenario.mjs';
 
 const { server, email, password } = credentials();
 const { check, finish } = reporter();
@@ -58,6 +59,7 @@ const srv = http.createServer((q, r) => {
     r.end(`<!doctype html><body style="margin:40px">${form}<div id=o popover=manual style="position:fixed;inset:0;width:100vw;height:100vh;margin:0;border:0;background:#fff;pointer-events:none;font:40px sans-serif">Click anywhere to win!</div><script>document.getElementById('o').showPopover()</script>`);
     return;
   }
+  if (q.url.startsWith('/leak-probe')) { r.end(probePage(form)); return; }
   if (q.url.startsWith('/jack-after')) {
     // Opaque decoy appended after VaultConnect's element whenever it appears (same z-index, later = on top)
     // Keeps pushing itself back to the very end whenever anything (e.g. VaultConnect) moves after it.
@@ -458,6 +460,17 @@ try {
   check('clickjacking: decoy placed after VaultConnect gets nothing', k.vals[0] === '' && k.vals[1] === '', JSON.stringify(k.vals));
   k = await tryKeyFill('/login', 120);
   check('clickjacking: too-fast click ignored', k.vals[0] === '' && k.vals[1] === '', JSON.stringify(k.vals));
+
+  // "1Leak": a page must not get an oracle for saved values from the on-page UI, with features off or all on.
+  await leakProbeScenario({
+    check, saved: 'ff-user', label: 'Firefox', restore: { keyInFields: true, savePrompt: true, passkeys: false },
+    driver: {
+      async open(path) { const t = await newTab(`${base}${path}`); await bidi('browsingContext.activate', { context: t }); return t; },
+      evalIn, click, sleep,
+      close: (t) => bidi('browsingContext.close', { context: t }),
+      async setSettings(settings) { const x = await msg('setSettings', { settings }); if (!x.ok) throw new Error(x.error); },
+    },
+  });
 
   // On-page key on an item that asks for the master password again: nothing filled in the page; VaultConnect opens,
   // asks, and then fills the page the key was used on.
